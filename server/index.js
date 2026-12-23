@@ -7,6 +7,8 @@ import { createApp } from './app.js';
 import { createWsHub } from './ws/hub.js';
 import { createDemoSimulator } from './sim/simulator.js';
 import { scoreCompletedOverIfReady } from './services/predictions.js';
+import { createCommentaryService } from './services/commentary.js';
+import { createSummaryService } from './services/summary.js';
 
 async function start() {
   if (!config.mongodbUri) {
@@ -27,11 +29,31 @@ async function start() {
   let wsHub = null;
   let simulator = null;
 
+  const summaryService = createSummaryService({
+    store,
+    groqApiKey: config.groqApiKey,
+    groqModel: config.groqModel,
+    onSummary: (matchId, summary) => {
+      if (wsHub) wsHub.broadcast(matchId, { type: 'summary', ...summary });
+    },
+  });
+
+  const commentaryService = createCommentaryService({
+    store,
+    groqApiKey: config.groqApiKey,
+    groqModel: config.groqModel,
+    getWatcherCount: (matchId) => (wsHub ? wsHub.getWatcherCount(matchId) : 0),
+    onCommentary: (matchId, seq, commentary) => {
+      if (wsHub) wsHub.broadcast(matchId, { type: 'commentary', matchId, seq, commentary });
+    },
+  });
+
   const app = createApp({
     store,
     jwtSecret: config.jwtSecret,
     groqApiKey: config.groqApiKey,
     groqModel: config.groqModel,
+    summaryService,
     onChatMessage: (matchId, message) => {
       if (wsHub) wsHub.broadcast(matchId, { type: 'chat', message });
     },
@@ -53,7 +75,10 @@ async function start() {
     matchId: 'demo',
     intervalMs: config.simulatorIntervalMs,
     onBall: async (ball) => {
+      // 1. Fan out immediately so live feed is NEVER blocked by AI
       wsHub.broadcastBall(ball.matchId, ball);
+
+      // 2. Score completed over predictions & broadcast leaderboard
       await scoreCompletedOverIfReady({
         store,
         ball,
@@ -61,6 +86,12 @@ async function start() {
           wsHub.broadcast(matchId, { type: 'leaderboard', matchId, leaderboard });
         },
       });
+
+      // 3. Fire-and-forget AI commentary (only if watchers > 0, cached by eventKey)
+      commentaryService.scheduleForBall(ball);
+
+      // 4. Fire-and-forget innings summary when an innings ends
+      summaryService.scheduleForBall(ball);
     },
   });
 

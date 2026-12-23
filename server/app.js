@@ -8,6 +8,7 @@ import { createAuthRouter } from './routes/auth.js';
 import { createMatchesRouter } from './routes/matches.js';
 import { createPredictionsRouter } from './routes/predictions.js';
 import { createChatRouter } from './routes/chat.js';
+import { createAskRouter } from './routes/ask.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '../dist');
@@ -18,6 +19,7 @@ export function createApp({
   groqApiKey = config.groqApiKey,
   groqModel = config.groqModel,
   groqFn,
+  summaryService,
   onSimulate,
   onChatMessage,
 } = {}) {
@@ -49,6 +51,16 @@ export function createApp({
         groqModel,
         groqFn,
         onChatMessage,
+      })
+    );
+    app.use(
+      '/api/matches',
+      createAskRouter({
+        store,
+        groqApiKey,
+        groqModel,
+        groqFn,
+        summaryService,
       })
     );
   }
