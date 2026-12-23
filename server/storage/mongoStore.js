@@ -1,5 +1,9 @@
 import { User } from '../models/User.js';
 import { Match } from '../models/Match.js';
+import { Counter } from '../models/Counter.js';
+import { Ball } from '../models/Ball.js';
+
+const MAX_BALLS_PER_MATCH = 10000;
 
 function formatUser(doc) {
   if (!doc) return null;
@@ -22,6 +26,35 @@ function formatMatch(doc) {
     oversPerInnings: doc.oversPerInnings,
     status: doc.status,
     currentInnings: doc.currentInnings,
+  };
+}
+
+function formatBall(doc) {
+  if (!doc) return null;
+  return {
+    matchId: doc.matchId,
+    seq: doc.seq,
+    loopNumber: doc.loopNumber,
+    innings: doc.innings,
+    over: doc.over,
+    ballInOver: doc.ballInOver,
+    legal: doc.legal,
+    battingTeam: doc.battingTeam,
+    bowlingTeam: doc.bowlingTeam,
+    batter: doc.batter,
+    bowler: doc.bowler,
+    runs: doc.runs,
+    batterRuns: doc.batterRuns,
+    extras: doc.extras,
+    extraType: doc.extraType,
+    isWicket: doc.isWicket,
+    wicketKind: doc.wicketKind,
+    inningsEnded: doc.inningsEnded,
+    matchEnded: doc.matchEnded,
+    eventKey: doc.eventKey,
+    description: doc.description,
+    commentary: doc.commentary || null,
+    timestamp: doc.timestamp,
   };
 }
 
@@ -66,7 +99,7 @@ export function createMongoStore() {
             title: matchData.title,
             teamA: matchData.teamA,
             teamB: matchData.teamB,
-            oversPerInnings: matchData.oversPerInnings ?? 5,
+            oversPerInnings: matchData.oversPerInnings ?? 3,
             status: matchData.status ?? 'live',
             currentInnings: matchData.currentInnings ?? 1,
           },
@@ -74,6 +107,62 @@ export function createMongoStore() {
         { upsert: true, new: true }
       ).lean();
       return formatMatch(doc);
+    },
+
+    // Atomic sequence number that always increases, even after restarts
+    async nextBallSeq(matchId) {
+      const counter = await Counter.findByIdAndUpdate(
+        `ball_seq:${matchId}`,
+        { $inc: { value: 1 } },
+        { upsert: true, new: true }
+      ).lean();
+      return counter.value;
+    },
+
+    async saveBall(ballData) {
+      const doc = await Ball.create(ballData);
+
+      // Keep only the latest 10,000 balls per match
+      if (ballData.seq > MAX_BALLS_PER_MATCH && ballData.seq % 25 === 0) {
+        await Ball.deleteMany({
+          matchId: ballData.matchId,
+          seq: { $lte: ballData.seq - MAX_BALLS_PER_MATCH },
+        });
+      }
+
+      return formatBall(doc);
+    },
+
+    async getBallsSince(matchId, since = 0) {
+      const docs = await Ball.find({
+        matchId,
+        seq: { $gt: since },
+      })
+        .sort({ seq: 1 })
+        .lean();
+      return docs.map(formatBall);
+    },
+
+    async getLastBall(matchId) {
+      const doc = await Ball.findOne({ matchId }).sort({ seq: -1 }).lean();
+      return formatBall(doc);
+    },
+
+    async getRecentBalls(matchId, limit = 500) {
+      const docs = await Ball.find({ matchId })
+        .sort({ seq: -1 })
+        .limit(limit)
+        .lean();
+      return docs.reverse().map(formatBall);
+    },
+
+    async updateBallCommentary(matchId, seq, commentary) {
+      const doc = await Ball.findOneAndUpdate(
+        { matchId, seq },
+        { $set: { commentary } },
+        { new: true }
+      ).lean();
+      return formatBall(doc);
     },
   };
 }

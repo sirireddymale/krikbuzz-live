@@ -4,6 +4,8 @@ import { connectDb } from './db.js';
 import { createMongoStore } from './storage/mongoStore.js';
 import { seedAdminAndMatches } from './services/seed.js';
 import { createApp } from './app.js';
+import { createWsHub } from './ws/hub.js';
+import { createDemoSimulator } from './sim/simulator.js';
 
 async function start() {
   if (!config.mongodbUri) {
@@ -21,8 +23,38 @@ async function start() {
     adminName: config.adminName,
   });
 
-  const app = createApp({ store, jwtSecret: config.jwtSecret });
+  let wsHub = null;
+  let simulator = null;
+
+  const app = createApp({
+    store,
+    jwtSecret: config.jwtSecret,
+    onSimulate: async (matchId, body) => {
+      if (matchId === 'demo' && simulator) {
+        const hasCustom = body && Object.keys(body).length > 0;
+        const ball = await simulator.emitNextBall(hasCustom ? body : null);
+        return { ok: true, ball };
+      }
+      return { ok: true, matchId };
+    },
+  });
+
   const server = http.createServer(app);
+  wsHub = createWsHub({ server, store });
+
+  simulator = createDemoSimulator({
+    store,
+    matchId: 'demo',
+    intervalMs: config.simulatorIntervalMs,
+    onBall: (ball) => {
+      wsHub.broadcastBall(ball.matchId, ball);
+    },
+  });
+
+  await simulator.init();
+  if (config.simulatorEnabled) {
+    simulator.start();
+  }
 
   server.listen(config.port, () => {
     console.log(`Krikbuzz Live listening on http://localhost:${config.port}`);
