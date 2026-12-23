@@ -10,6 +10,7 @@ export function createMemoryStore() {
   const ballsByMatch = new Map();
   const predictions = [];
   const predictionKeys = new Set();
+  const chatMessages = [];
 
   function getMatchBalls(matchId) {
     if (!ballsByMatch.has(matchId)) {
@@ -194,6 +195,26 @@ export function createMemoryStore() {
         .sort((a, b) => b.points - a.points || b.correct - a.correct || a.name.localeCompare(b.name))
         .slice(0, 50)
         .map((entry, idx) => ({ rank: idx + 1, ...entry }));
+    },
+
+    async saveChatMessage(data) {
+      const msg = {
+        id: crypto.randomUUID(),
+        matchId: data.matchId,
+        userId: data.userId,
+        userName: data.userName,
+        text: data.text,
+        timestamp: data.timestamp,
+      };
+      chatMessages.push(msg);
+      return { ...msg };
+    },
+
+    async getRecentChatMessages(matchId, limit = 50) {
+      return chatMessages
+        .filter((m) => m.matchId === matchId)
+        .slice(-limit)
+        .map((m) => ({ ...m }));
     },
   };
 }

@@ -7,11 +7,20 @@ import { createAuthMiddleware } from './middleware/auth.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createMatchesRouter } from './routes/matches.js';
 import { createPredictionsRouter } from './routes/predictions.js';
+import { createChatRouter } from './routes/chat.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '../dist');
 
-export function createApp({ store, jwtSecret = config.jwtSecret, onSimulate } = {}) {
+export function createApp({
+  store,
+  jwtSecret = config.jwtSecret,
+  groqApiKey = config.groqApiKey,
+  groqModel = config.groqModel,
+  groqFn,
+  onSimulate,
+  onChatMessage,
+} = {}) {
   const app = express();
 
   app.use(express.json());
@@ -30,6 +39,17 @@ export function createApp({ store, jwtSecret = config.jwtSecret, onSimulate } = 
     app.use(
       '/api/matches',
       createPredictionsRouter({ store, requireAuth })
+    );
+    app.use(
+      '/api/matches',
+      createChatRouter({
+        store,
+        requireAuth,
+        groqApiKey,
+        groqModel,
+        groqFn,
+        onChatMessage,
+      })
     );
   }
 

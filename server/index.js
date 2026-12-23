@@ -30,6 +30,11 @@ async function start() {
   const app = createApp({
     store,
     jwtSecret: config.jwtSecret,
+    groqApiKey: config.groqApiKey,
+    groqModel: config.groqModel,
+    onChatMessage: (matchId, message) => {
+      if (wsHub) wsHub.broadcast(matchId, { type: 'chat', message });
+    },
     onSimulate: async (matchId, body) => {
       if (matchId === 'demo' && simulator) {
         const hasCustom = body && Object.keys(body).length > 0;

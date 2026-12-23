@@ -3,6 +3,7 @@ import { Match } from '../models/Match.js';
 import { Counter } from '../models/Counter.js';
 import { Ball } from '../models/Ball.js';
 import { Prediction } from '../models/Prediction.js';
+import { ChatMessage } from '../models/ChatMessage.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
 
@@ -74,6 +75,18 @@ function formatPrediction(doc) {
     actualRuns: doc.actualRuns,
     actualBucket: doc.actualBucket,
     points: doc.points || 0,
+  };
+}
+
+function formatChat(doc) {
+  if (!doc) return null;
+  return {
+    id: String(doc._id),
+    matchId: doc.matchId,
+    userId: doc.userId,
+    userName: doc.userName,
+    text: doc.text,
+    timestamp: doc.timestamp,
   };
 }
 
@@ -241,6 +254,19 @@ export function createMongoStore() {
         predictions: row.predictions,
         correct: row.correct,
       }));
+    },
+
+    async saveChatMessage(data) {
+      const doc = await ChatMessage.create(data);
+      return formatChat(doc);
+    },
+
+    async getRecentChatMessages(matchId, limit = 50) {
+      const docs = await ChatMessage.find({ matchId })
+        .sort({ timestamp: -1 })
+        .limit(limit)
+        .lean();
+      return docs.reverse().map(formatChat);
     },
   };
 }
