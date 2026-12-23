@@ -2,11 +2,15 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import express from 'express';
+import { config } from './config.js';
+import { createAuthMiddleware } from './middleware/auth.js';
+import { createAuthRouter } from './routes/auth.js';
+import { createMatchesRouter } from './routes/matches.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '../dist');
 
-export function createApp() {
+export function createApp({ store, jwtSecret = config.jwtSecret, onSimulate } = {}) {
   const app = express();
 
   app.use(express.json());
@@ -14,6 +18,15 @@ export function createApp() {
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok' });
   });
+
+  if (store) {
+    const { requireAuth, requireAdmin } = createAuthMiddleware({ store, jwtSecret });
+    app.use('/api/auth', createAuthRouter({ store, jwtSecret, requireAuth }));
+    app.use(
+      '/api/matches',
+      createMatchesRouter({ store, requireAuth, requireAdmin, onSimulate })
+    );
+  }
 
   // Unknown API routes return JSON 404
   app.use('/api', (_req, res) => {
