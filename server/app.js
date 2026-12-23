@@ -6,6 +6,7 @@ import { config } from './config.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createMatchesRouter } from './routes/matches.js';
+import { createPredictionsRouter } from './routes/predictions.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '../dist');
@@ -25,6 +26,10 @@ export function createApp({ store, jwtSecret = config.jwtSecret, onSimulate } = 
     app.use(
       '/api/matches',
       createMatchesRouter({ store, requireAuth, requireAdmin, onSimulate })
+    );
+    app.use(
+      '/api/matches',
+      createPredictionsRouter({ store, requireAuth })
     );
   }
 

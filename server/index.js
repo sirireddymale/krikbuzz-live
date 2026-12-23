@@ -6,6 +6,7 @@ import { seedAdminAndMatches } from './services/seed.js';
 import { createApp } from './app.js';
 import { createWsHub } from './ws/hub.js';
 import { createDemoSimulator } from './sim/simulator.js';
+import { scoreCompletedOverIfReady } from './services/predictions.js';
 
 async function start() {
   if (!config.mongodbUri) {
@@ -46,8 +47,15 @@ async function start() {
     store,
     matchId: 'demo',
     intervalMs: config.simulatorIntervalMs,
-    onBall: (ball) => {
+    onBall: async (ball) => {
       wsHub.broadcastBall(ball.matchId, ball);
+      await scoreCompletedOverIfReady({
+        store,
+        ball,
+        onLeaderboardUpdate: (matchId, leaderboard) => {
+          wsHub.broadcast(matchId, { type: 'leaderboard', matchId, leaderboard });
+        },
+      });
     },
   });
 

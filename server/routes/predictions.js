@@ -1,0 +1,91 @@
+import express from 'express';
+import {
+  isValidBucket,
+  isOverLocked,
+  getCurrentLoop,
+} from '../services/predictions.js';
+
+export function createPredictionsRouter({ store, requireAuth }) {
+  const router = express.Router({ mergeParams: true });
+
+  router.post('/:id/predictions', requireAuth, async (req, res) => {
+    try {
+      const matchId = req.params.id;
+      const match = await store.findMatchById(matchId);
+      if (!match) {
+        return res.status(404).json({ error: 'Match not found' });
+      }
+
+      const innings = Number(req.body?.innings);
+      const over = Number(req.body?.over);
+      const bucket = req.body?.bucket;
+
+      if (innings !== 1 && innings !== 2) {
+        return res.status(400).json({ error: 'innings must be 1 or 2' });
+      }
+      if (!Number.isInteger(over) || over < 1 || over > 50) {
+        return res.status(400).json({ error: 'over must be a positive whole number' });
+      }
+      if (!isValidBucket(bucket)) {
+        return res.status(400).json({ error: 'bucket must be "0-5", "6-10", or "11+"' });
+      }
+
+      const lastBall = await store.getLastBall(matchId);
+      const currentLoop = getCurrentLoop(lastBall);
+      const recentBalls = await store.getRecentBalls(matchId, 200);
+
+      if (isOverLocked(recentBalls, innings, over, currentLoop)) {
+        return res.status(409).json({
+          error: 'This over has already started and is locked',
+        });
+      }
+
+      const prediction = await store.createPrediction({
+        matchId,
+        loopNumber: currentLoop,
+        userId: req.user.id,
+        userName: req.user.name,
+        innings,
+        over,
+        bucket,
+      });
+
+      return res.status(201).json({ prediction });
+    } catch (err) {
+      if (err && err.code === 11000) {
+        return res.status(409).json({
+          error: 'You already predicted this over',
+        });
+      }
+      return res.status(500).json({ error: 'Could not save prediction' });
+    }
+  });
+
+  router.get('/:id/predictions/me', requireAuth, async (req, res) => {
+    try {
+      const matchId = req.params.id;
+      const lastBall = await store.getLastBall(matchId);
+      const currentLoop = getCurrentLoop(lastBall);
+      const predictions = await store.getUserPredictions(matchId, req.user.id, currentLoop);
+      return res.json({ loopNumber: currentLoop, predictions });
+    } catch {
+      return res.status(500).json({ error: 'Could not load predictions' });
+    }
+  });
+
+  router.get('/:id/leaderboard', async (req, res) => {
+    try {
+      const matchId = req.params.id;
+      const match = await store.findMatchById(matchId);
+      if (!match) {
+        return res.status(404).json({ error: 'Match not found' });
+      }
+      const leaderboard = await store.getLeaderboard(matchId);
+      return res.json({ matchId, leaderboard });
+    } catch {
+      return res.status(500).json({ error: 'Could not load leaderboard' });
+    }
+  });
+
+  return router;
+}

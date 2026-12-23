@@ -1,0 +1,114 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../server/app.js';
+import { createMemoryStore } from '../server/storage/memoryStore.js';
+import { seedAdminAndMatches } from '../server/services/seed.js';
+import { createDemoSimulator } from '../server/sim/simulator.js';
+import { scorePrediction, scoreCompletedOverIfReady } from '../server/services/predictions.js';
+
+describe('Predictions, locking, scoring, and leaderboard', () => {
+  let store;
+  let app;
+  let sim;
+  let fan1Token;
+  let fan2Token;
+
+  beforeEach(async () => {
+    store = createMemoryStore();
+    await seedAdminAndMatches({ store });
+    app = createApp({ store, jwtSecret: 'test-secret' });
+    sim = createDemoSimulator({
+      store,
+      matchId: 'demo',
+      onBall: async (ball) => {
+        await scoreCompletedOverIfReady({ store, ball });
+      },
+    });
+
+    const f1 = await request(app).post('/api/auth/signup').send({
+      email: 'f1@example.com',
+      password: 'password123',
+      name: 'Asha',
+    });
+    const f2 = await request(app).post('/api/auth/signup').send({
+      email: 'f2@example.com',
+      password: 'password123',
+      name: 'Vikram',
+    });
+    fan1Token = f1.body.token;
+    fan2Token = f2.body.token;
+  });
+
+  it('scores exact bucket 10, adjacent bucket 3, far bucket 0', () => {
+    expect(scorePrediction('6-10', 8)).toEqual({ actualBucket: '6-10', points: 10 });
+    expect(scorePrediction('0-5', 8)).toEqual({ actualBucket: '6-10', points: 3 });
+    expect(scorePrediction('11+', 8)).toEqual({ actualBucket: '6-10', points: 3 });
+    expect(scorePrediction('0-5', 14)).toEqual({ actualBucket: '11+', points: 0 });
+    expect(scorePrediction('11+', 2)).toEqual({ actualBucket: '0-5', points: 0 });
+  });
+
+  it('blocks duplicate predictions and locks overs once started', async () => {
+    const first = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 1, over: 1, bucket: '6-10' });
+    expect(first.status).toBe(201);
+
+    // Duplicate prediction for same over -> 409
+    const dup = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 1, over: 1, bucket: '11+' });
+    expect(dup.status).toBe(409);
+
+    // Start over 1
+    await sim.emitNextBall();
+
+    // Now over 1 is locked for fan2 -> 409
+    const locked = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan2Token}`)
+      .send({ innings: 1, over: 1, bucket: '6-10' });
+    expect(locked.status).toBe(409);
+
+    // Over 2 is still open!
+    const open = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan2Token}`)
+      .send({ innings: 1, over: 2, bucket: '11+' });
+    expect(open.status).toBe(201);
+  });
+
+  it('scores predictions after over completes and separates loops', async () => {
+    // Innings 1, Over 1 of script scores 0+4+1+1(wd)+2+1+0 = 9 runs ("6-10")
+    await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 1, over: 1, bucket: '6-10' }); // exact -> 10 pts
+
+    await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan2Token}`)
+      .send({ innings: 1, over: 1, bucket: '0-5' }); // adjacent -> 3 pts
+
+    // Emit the entire first loop
+    for (let i = 0; i < sim.scriptLength; i += 1) {
+      await sim.emitNextBall();
+    }
+
+    const lb = await request(app).get('/api/matches/demo/leaderboard');
+    expect(lb.status).toBe(200);
+    expect(lb.body.leaderboard[0].name).toBe('Asha');
+    expect(lb.body.leaderboard[0].points).toBe(10);
+    expect(lb.body.leaderboard[1].name).toBe('Vikram');
+    expect(lb.body.leaderboard[1].points).toBe(3);
+
+    // In loop 2, fan1 can predict innings 1 over 1 again without clashing with loop 1!
+    const loop2Pred = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 1, over: 1, bucket: '6-10' });
+    expect(loop2Pred.status).toBe(201);
+    expect(loop2Pred.body.prediction.loopNumber).toBe(2);
+  });
+});

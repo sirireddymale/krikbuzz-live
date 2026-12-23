@@ -8,6 +8,8 @@ export function createMemoryStore() {
   const matches = new Map();
   const counters = new Map();
   const ballsByMatch = new Map();
+  const predictions = [];
+  const predictionKeys = new Set();
 
   function getMatchBalls(matchId) {
     if (!ballsByMatch.has(matchId)) {
@@ -107,6 +109,91 @@ export function createMemoryStore() {
       if (!ball) return null;
       ball.commentary = commentary;
       return { ...ball };
+    },
+
+    async createPrediction(data) {
+      const key = `${data.matchId}|${data.loopNumber}|${data.userId}|${data.innings}|${data.over}`;
+      if (predictionKeys.has(key)) {
+        const err = new Error('Duplicate prediction');
+        err.code = 11000;
+        throw err;
+      }
+      predictionKeys.add(key);
+      const pred = {
+        id: crypto.randomUUID(),
+        matchId: data.matchId,
+        loopNumber: data.loopNumber,
+        userId: data.userId,
+        userName: data.userName,
+        innings: data.innings,
+        over: data.over,
+        bucket: data.bucket,
+        scored: false,
+        actualRuns: null,
+        actualBucket: null,
+        points: 0,
+      };
+      predictions.push(pred);
+      return { ...pred };
+    },
+
+    async getUnscoredPredictionsForOver({ matchId, loopNumber, innings, over }) {
+      return predictions
+        .filter(
+          (p) =>
+            p.matchId === matchId &&
+            p.loopNumber === loopNumber &&
+            p.innings === innings &&
+            p.over === over &&
+            !p.scored
+        )
+        .map((p) => ({ ...p }));
+    },
+
+    async markPredictionScored(id, { actualRuns, actualBucket, points }) {
+      const pred = predictions.find((p) => p.id === id);
+      if (!pred) return null;
+      pred.scored = true;
+      pred.actualRuns = actualRuns;
+      pred.actualBucket = actualBucket;
+      pred.points = points;
+      return { ...pred };
+    },
+
+    async getUserPredictions(matchId, userId, loopNumber) {
+      return predictions
+        .filter(
+          (p) =>
+            p.matchId === matchId &&
+            p.userId === userId &&
+            p.loopNumber === loopNumber
+        )
+        .sort((a, b) => a.innings - b.innings || a.over - b.over)
+        .map((p) => ({ ...p }));
+    },
+
+    async getLeaderboard(matchId) {
+      const byUser = new Map();
+      for (const p of predictions) {
+        if (p.matchId !== matchId) continue;
+        if (!byUser.has(p.userId)) {
+          byUser.set(p.userId, {
+            userId: p.userId,
+            name: p.userName,
+            points: 0,
+            predictions: 0,
+            correct: 0,
+          });
+        }
+        const entry = byUser.get(p.userId);
+        entry.points += p.points;
+        entry.predictions += 1;
+        if (p.points === 10) entry.correct += 1;
+      }
+      return Array.from(byUser.values())
+        .sort((a, b) => b.points - a.points || b.correct - a.correct || a.name.localeCompare(b.name))
+        .slice(0, 50)
+        .map((entry, idx) => ({ rank: idx + 1, ...entry }));
     },
   };
 }

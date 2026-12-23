@@ -2,6 +2,7 @@ import { User } from '../models/User.js';
 import { Match } from '../models/Match.js';
 import { Counter } from '../models/Counter.js';
 import { Ball } from '../models/Ball.js';
+import { Prediction } from '../models/Prediction.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
 
@@ -55,6 +56,24 @@ function formatBall(doc) {
     description: doc.description,
     commentary: doc.commentary || null,
     timestamp: doc.timestamp,
+  };
+}
+
+function formatPrediction(doc) {
+  if (!doc) return null;
+  return {
+    id: String(doc._id),
+    matchId: doc.matchId,
+    loopNumber: doc.loopNumber,
+    userId: doc.userId,
+    userName: doc.userName,
+    innings: doc.innings,
+    over: doc.over,
+    bucket: doc.bucket,
+    scored: Boolean(doc.scored),
+    actualRuns: doc.actualRuns,
+    actualBucket: doc.actualBucket,
+    points: doc.points || 0,
   };
 }
 
@@ -163,6 +182,65 @@ export function createMongoStore() {
         { new: true }
       ).lean();
       return formatBall(doc);
+    },
+
+    async createPrediction(data) {
+      const doc = await Prediction.create(data);
+      return formatPrediction(doc);
+    },
+
+    async getUnscoredPredictionsForOver({ matchId, loopNumber, innings, over }) {
+      const docs = await Prediction.find({
+        matchId,
+        loopNumber,
+        innings,
+        over,
+        scored: false,
+      }).lean();
+      return docs.map(formatPrediction);
+    },
+
+    async markPredictionScored(id, { actualRuns, actualBucket, points }) {
+      const doc = await Prediction.findByIdAndUpdate(
+        id,
+        { $set: { scored: true, actualRuns, actualBucket, points } },
+        { new: true }
+      ).lean();
+      return formatPrediction(doc);
+    },
+
+    async getUserPredictions(matchId, userId, loopNumber) {
+      const docs = await Prediction.find({ matchId, userId, loopNumber })
+        .sort({ innings: 1, over: 1 })
+        .lean();
+      return docs.map(formatPrediction);
+    },
+
+    async getLeaderboard(matchId) {
+      const rows = await Prediction.aggregate([
+        { $match: { matchId } },
+        {
+          $group: {
+            _id: '$userId',
+            name: { $first: '$userName' },
+            points: { $sum: '$points' },
+            predictions: { $sum: 1 },
+            correct: {
+              $sum: { $cond: [{ $eq: ['$points', 10] }, 1, 0] },
+            },
+          },
+        },
+        { $sort: { points: -1, correct: -1, name: 1 } },
+        { $limit: 50 },
+      ]);
+      return rows.map((row, idx) => ({
+        rank: idx + 1,
+        userId: row._id,
+        name: row.name,
+        points: row.points,
+        predictions: row.predictions,
+        correct: row.correct,
+      }));
     },
   };
 }
