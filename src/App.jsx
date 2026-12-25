@@ -5,11 +5,14 @@ import PredictionsPanel from './components/PredictionsPanel.jsx';
 import ChatPanel from './components/ChatPanel.jsx';
 import AskPanel from './components/AskPanel.jsx';
 import AuthModal from './components/AuthModal.jsx';
+import BigEventBanner from './components/BigEventBanner.jsx';
+import RunsPerOverChart from './components/RunsPerOverChart.jsx';
 import { computeClientScorecard } from './scorecard.js';
 import { apiRequest, clearAuth, getSavedToken, getSavedUser } from './api.js';
 
 const MATCH_ID = 'demo';
 const CACHE_KEY = 'krikbuzz_offline_balls';
+const ALERTS_KEY = 'krikbuzz_wicket_alerts';
 
 function loadCachedBalls() {
   try {
@@ -48,10 +51,50 @@ export default function App() {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [simNote, setSimNote] = useState('');
 
+  // Step 3: PWA install prompt, wicket alerts toggle, and live big event animation
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [alertsOn, setAlertsOn] = useState(() => localStorage.getItem(ALERTS_KEY) === 'true');
+  const [bigEvent, setBigEvent] = useState(null);
+
   const lastSeqRef = useRef(cached.length ? cached[cached.length - 1].seq : 0);
   const seenSeqsRef = useRef(new Set(cached.map((b) => b.seq)));
+  const alertsOnRef = useRef(alertsOn);
+  const hasConnectedLiveRef = useRef(false);
+  const eventTimerRef = useRef(null);
 
-  function addBall(ball) {
+  useEffect(() => {
+    alertsOnRef.current = alertsOn;
+  }, [alertsOn]);
+
+  function notifyWicket(ball) {
+    if (!alertsOnRef.current) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const title = `WICKET! ${ball.battingTeam} lost ${ball.batter}`;
+    const body = `${ball.bowler} struck (${ball.wicketKind || 'out'}) in Over ${ball.over}.`;
+    if (navigator.serviceWorker?.controller) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.showNotification(title, { body, icon: '/icon-192.svg', tag: `wicket-${ball.seq}` }))
+        .catch(() => {
+          try { new Notification(title, { body, icon: '/icon-192.svg' }); } catch {}
+        });
+    } else {
+      try { new Notification(title, { body, icon: '/icon-192.svg' }); } catch {}
+    }
+  }
+
+  function triggerBigEvent(ball) {
+    let kind = null;
+    if (ball.isWicket) kind = 'W';
+    else if (ball.batterRuns === 6) kind = '6';
+    else if (ball.batterRuns === 4) kind = '4';
+    if (!kind) return;
+
+    setBigEvent({ seq: ball.seq, kind, batter: ball.batter, wicketKind: ball.wicketKind });
+    if (eventTimerRef.current) clearTimeout(eventTimerRef.current);
+    eventTimerRef.current = setTimeout(() => setBigEvent(null), 2000);
+  }
+
+  function addBall(ball, { isLive = false } = {}) {
     if (!ball || typeof ball.seq !== 'number') return;
     if (seenSeqsRef.current.has(ball.seq)) return;
     seenSeqsRef.current.add(ball.seq);
@@ -67,6 +110,10 @@ export default function App() {
       }
       return next;
     });
+    if (isLive) {
+      triggerBigEvent(ball);
+      if (ball.isWicket) notifyWicket(ball);
+    }
   }
 
   function updateCommentary(seq, commentary, commentarySource = null) {
@@ -91,13 +138,54 @@ export default function App() {
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onAppInstalled = () => setInstallPrompt(null);
+
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+      if (eventTimerRef.current) clearTimeout(eventTimerRef.current);
     };
   }, []);
+
+  async function handleInstallClick() {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    setInstallPrompt(null);
+  }
+
+  async function handleToggleAlerts() {
+    if (alertsOn) {
+      setAlertsOn(false);
+      localStorage.setItem(ALERTS_KEY, 'false');
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      setSimNote('Notifications are not supported in this browser.');
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      perm = await Notification.requestPermission();
+    }
+    if (perm === 'granted') {
+      setAlertsOn(true);
+      localStorage.setItem(ALERTS_KEY, 'true');
+    } else {
+      setAlertsOn(false);
+      localStorage.setItem(ALERTS_KEY, 'false');
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -152,13 +240,17 @@ export default function App() {
         attempt = 0;
         setConnectionStatus('live');
         setError('');
+        // Treat balls arriving shortly after initial connect as replay, then mark live
+        setTimeout(() => {
+          hasConnectedLiveRef.current = true;
+        }, 1200);
       };
 
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
           if (msg.type === 'ball') {
-            addBall(msg);
+            addBall(msg, { isLive: hasConnectedLiveRef.current });
           } else if (msg.type === 'commentary') {
             updateCommentary(msg.seq, msg.commentary, msg.source);
           } else if (msg.type === 'leaderboard') {
@@ -239,7 +331,30 @@ export default function App() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={handleInstallClick}
+                className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+              >
+                Install
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleToggleAlerts}
+              aria-pressed={alertsOn}
+              aria-label={alertsOn ? 'Turn off wicket alerts' : 'Turn on wicket alerts'}
+              title={alertsOn ? 'Wicket alerts ON' : 'Wicket alerts OFF'}
+              className={`rounded-lg border px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                alertsOn
+                  ? 'border-emerald-500/50 bg-emerald-600/20 text-emerald-300'
+                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              {alertsOn ? 'Alerts ON' : 'Alerts OFF'}
+            </button>
             {user ? (
               <>
                 <span className="text-xs text-slate-300 hidden sm:inline">
@@ -376,7 +491,10 @@ export default function App() {
           aria-labelledby={`tab-${activeTab}`}
         >
           {activeTab === 'feed' && (
-            <BallFeed balls={balls} loading={loading} error={error} />
+            <div className="space-y-4">
+              <RunsPerOverChart scorecard={scorecard} />
+              <BallFeed balls={balls} loading={loading} error={error} />
+            </div>
           )}
 
           {activeTab === 'predict' && (
@@ -404,6 +522,8 @@ export default function App() {
           {activeTab === 'ask' && <AskPanel matchId={MATCH_ID} />}
         </div>
       </main>
+
+      <BigEventBanner event={bigEvent} />
 
       {showAuth && (
         <AuthModal

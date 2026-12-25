@@ -1,1 +1,38 @@
 @import "tailwindcss";
+
+@keyframes krikbuzz-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -20%) scale(0.7);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, 0%) scale(1.06);
+  }
+  30% {
+    transform: translate(-50%, 0%) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, 0%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -12%) scale(0.95);
+  }
+}
+
+.event-pop {
+  animation: krikbuzz-pop 1.9s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-pop {
+    animation: none;
+    opacity: 1;
+    transform: translate(-50%, 0%);
+  }
+  .animate-pulse {
+    animation: none !important;
+  }
+}

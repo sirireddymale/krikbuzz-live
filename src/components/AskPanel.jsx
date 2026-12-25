@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { apiRequest } from '../api.js';
 
 const SUGGESTIONS = [
@@ -12,8 +12,15 @@ const SUGGESTIONS = [
 export default function AskPanel({ matchId }) {
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
+  const [listening, setListening] = useState(false);
   const [error, setError] = useState('');
   const [history, setHistory] = useState([]);
+  const recognitionRef = useRef(null);
+
+  const SpeechRecognition =
+    typeof window !== 'undefined'
+      ? window.SpeechRecognition || window.webkitSpeechRecognition
+      : null;
 
   async function submitQuestion(qText) {
     const clean = qText.trim();
@@ -32,6 +39,42 @@ export default function AskPanel({ matchId }) {
     } finally {
       setLoading(false);
     }
+  }
+
+  function toggleVoice() {
+    if (!SpeechRecognition) {
+      setError('Voice input is not supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+
+    setError('');
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'en-IN';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => setListening(true);
+    recognition.onend = () => setListening(false);
+    recognition.onerror = () => {
+      setListening(false);
+      setError('Could not hear your question. Please try again or type it.');
+    };
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      if (transcript.trim()) {
+        setQuestion(transcript);
+        submitQuestion(transcript);
+      }
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
   }
 
   return (
@@ -73,9 +116,24 @@ export default function AskPanel({ matchId }) {
           maxLength={200}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask about score, top scorer, extras..."
-          className="flex-1 rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          placeholder={listening ? 'Listening...' : 'Ask about score, top scorer, extras...'}
+          className="flex-1 min-w-0 rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
+        {SpeechRecognition && (
+          <button
+            type="button"
+            onClick={toggleVoice}
+            aria-label={listening ? 'Stop voice input' : 'Ask with voice'}
+            aria-pressed={listening}
+            className={`rounded-lg border px-3 py-2 text-sm font-semibold shrink-0 focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+              listening
+                ? 'bg-rose-600 border-rose-500 text-white'
+                : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+            }`}
+          >
+            {listening ? 'Stop' : 'Mic'}
+          </button>
+        )}
         <button
           type="submit"
           disabled={loading}
