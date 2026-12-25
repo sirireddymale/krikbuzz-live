@@ -45,6 +45,7 @@ export default function App() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
   const [inningsSummary, setInningsSummary] = useState(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [simNote, setSimNote] = useState('');
 
   const lastSeqRef = useRef(cached.length ? cached[cached.length - 1].seq : 0);
@@ -292,8 +293,17 @@ export default function App() {
         )}
 
         {inningsSummary && (
-          <details className="rounded-xl bg-slate-900 border border-amber-500/30 group">
-            <summary className="cursor-pointer list-none px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-amber-300 focus:outline-none focus:ring-2 focus:ring-emerald-400 rounded-xl">
+          <section
+            aria-label="Previous innings summary"
+            className="rounded-xl bg-slate-900 border border-amber-500/30"
+          >
+            <button
+              type="button"
+              aria-expanded={summaryOpen}
+              aria-controls="prev-innings-summary-body"
+              onClick={() => setSummaryOpen((o) => !o)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-amber-300 focus:outline-none focus:ring-2 focus:ring-emerald-400 rounded-xl"
+            >
               <span className="truncate">
                 Previous Innings Summary (Innings {inningsSummary.innings}
                 {inningsSummary.battingTeam ? ` · ${inningsSummary.battingTeam}` : ''})
@@ -302,18 +312,25 @@ export default function App() {
                 <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
                   {inningsSummary.source === 'ai' ? 'AI' : 'Auto'}
                 </span>
-                <span className="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                <span className={summaryOpen ? 'rotate-180 transition-transform' : 'transition-transform'}>
+                  ▾
+                </span>
               </span>
-            </summary>
-            <div className="px-3.5 pb-3 pt-1 border-t border-slate-800/80">
-              <p className="text-xs text-white font-medium">{inningsSummary.summary}</p>
-              <ul className="mt-1.5 space-y-1 text-xs text-slate-300 list-disc list-inside">
-                {(inningsSummary.highlights || []).map((h, i) => (
-                  <li key={i}>{h}</li>
-                ))}
-              </ul>
-            </div>
-          </details>
+            </button>
+            {summaryOpen && (
+              <div
+                id="prev-innings-summary-body"
+                className="px-3.5 pb-3 pt-1 border-t border-slate-800/80"
+              >
+                <p className="text-xs text-white font-medium">{inningsSummary.summary}</p>
+                <ul className="mt-1.5 space-y-1 text-xs text-slate-300 list-disc list-inside">
+                  {(inningsSummary.highlights || []).map((h, i) => (
+                    <li key={i}>{h}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
         )}
 
         <div
@@ -321,7 +338,7 @@ export default function App() {
           aria-label="Match sections"
           className="grid grid-cols-4 gap-1.5 rounded-xl bg-slate-900 border border-slate-800 p-1"
         >
-          {TABS.map((tab) => (
+          {TABS.map((tab, idx) => (
             <button
               key={tab.id}
               id={`tab-${tab.id}`}
@@ -330,6 +347,18 @@ export default function App() {
               aria-selected={activeTab === tab.id}
               aria-controls={`panel-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  const nextIdx =
+                    e.key === 'ArrowRight'
+                      ? (idx + 1) % TABS.length
+                      : (idx - 1 + TABS.length) % TABS.length;
+                  const nextTab = TABS[nextIdx];
+                  setActiveTab(nextTab.id);
+                  document.getElementById(`tab-${nextTab.id}`)?.focus();
+                }
+              }}
               className={`rounded-lg py-2 text-xs sm:text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
                 activeTab === tab.id
                   ? 'bg-emerald-600 text-white'

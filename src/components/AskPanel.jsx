@@ -68,6 +68,7 @@ export default function AskPanel({ matchId }) {
         </label>
         <input
           id="ask-input"
+          aria-label="Ask a question about the match"
           type="text"
           maxLength={200}
           value={question}

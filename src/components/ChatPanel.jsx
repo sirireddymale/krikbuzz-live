@@ -71,6 +71,7 @@ export default function ChatPanel({ matchId, messages, user, token, onRequireLog
         </label>
         <input
           id="chat-input"
+          aria-label="Chat message"
           type="text"
           maxLength={300}
           value={text}

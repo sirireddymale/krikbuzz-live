@@ -87,14 +87,14 @@ export default function Scoreboard({ scorecard, matchTitle, connectionStatus, is
         </div>
       </div>
 
-      <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center gap-2 overflow-x-auto">
+      <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center gap-1.5 flex-wrap">
         <span className="text-xs text-slate-400 shrink-0 mr-1">
           Recent (Inn {scorecard.innings}):
         </span>
         {scorecard.recentBalls.length === 0 ? (
           <span className="text-xs text-slate-500">No balls in this innings yet</span>
         ) : (
-          scorecard.recentBalls.map((ball) => {
+          scorecard.recentBalls.slice(-6).map((ball) => {
             const badge = ballBadge(ball);
             return (
               <span
