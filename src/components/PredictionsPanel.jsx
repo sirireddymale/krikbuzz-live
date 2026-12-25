@@ -3,6 +3,10 @@ import { apiRequest } from '../api.js';
 
 const BUCKETS = ['0-5', '6-10', '11+'];
 
+function slotKey(slot) {
+  return `${slot.isNextMatch ? 'next' : 'cur'}-${slot.innings}-${slot.over}`;
+}
+
 export default function PredictionsPanel({
   matchId,
   scorecard,
@@ -15,35 +19,34 @@ export default function PredictionsPanel({
   const slots = scorecard.overSlots || [];
   const nextOpen = scorecard.nextOpenOver;
 
-  const [selectedInnings, setSelectedInnings] = useState(nextOpen?.innings || 1);
-  const [selectedOver, setSelectedOver] = useState(nextOpen?.over || 1);
+  const [selectedKey, setSelectedKey] = useState(nextOpen ? slotKey(nextOpen) : 'cur-1-1');
   const [bucket, setBucket] = useState('6-10');
   const [myPredictions, setMyPredictions] = useState([]);
+  const [nextMatchPredictions, setNextMatchPredictions] = useState([]);
   const [pastPredictions, setPastPredictions] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
 
-  // Auto-select the next open over whenever the current selection becomes locked
+  // Always auto-select the FIRST open over whenever the selected slot is missing or locked
   useEffect(() => {
-    const selectedSlot = slots.find(
-      (s) => s.innings === selectedInnings && s.over === selectedOver
-    );
+    const selectedSlot = slots.find((s) => slotKey(s) === selectedKey);
     if ((!selectedSlot || selectedSlot.locked) && nextOpen) {
-      setSelectedInnings(nextOpen.innings);
-      setSelectedOver(nextOpen.over);
+      setSelectedKey(slotKey(nextOpen));
     }
-  }, [scorecard.innings, scorecard.over, scorecard.loopNumber, scorecard.matchEnded]);
+  }, [selectedKey, scorecard.innings, scorecard.over, scorecard.loopNumber, scorecard.matchEnded, slots.length]);
 
   async function loadMyPredictions() {
     if (!user || !token) {
       setMyPredictions([]);
+      setNextMatchPredictions([]);
       setPastPredictions([]);
       return;
     }
     try {
       const data = await apiRequest(`/api/matches/${matchId}/predictions/me`, { token });
       setMyPredictions(data.predictions || []);
+      setNextMatchPredictions(data.nextMatchPredictions || []);
       setPastPredictions(data.pastPredictions || []);
     } catch {
       // ignore quietly
@@ -54,14 +57,19 @@ export default function PredictionsPanel({
     loadMyPredictions();
   }, [user, token, scorecard.loopNumber, scorecard.over]);
 
-  const currentSlot = slots.find(
-    (s) => s.innings === selectedInnings && s.over === selectedOver
-  );
-  const isPicked = myPredictions.some(
-    (p) => p.innings === selectedInnings && p.over === selectedOver
-  );
-  const isLocked = currentSlot ? currentSlot.locked : !nextOpen;
-  const allClosed = !nextOpen;
+  const activeSlot =
+    slots.find((s) => slotKey(s) === selectedKey && !s.locked) || nextOpen;
+
+  const isNextMatchSelected = Boolean(activeSlot?.isNextMatch);
+  const selectedInnings = activeSlot?.innings || 1;
+  const selectedOver = activeSlot?.over || 1;
+
+  const isSlotPicked = (slot) => {
+    const list = slot.isNextMatch ? nextMatchPredictions : myPredictions;
+    return list.some((p) => p.innings === slot.innings && p.over === slot.over);
+  };
+
+  const isPicked = activeSlot ? isSlotPicked(activeSlot) : false;
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -69,7 +77,7 @@ export default function PredictionsPanel({
       onRequireLogin();
       return;
     }
-    if (isLocked || isPicked || allClosed) return;
+    if (!activeSlot || activeSlot.locked || isPicked) return;
 
     setSubmitting(true);
     setError('');
@@ -80,9 +88,10 @@ export default function PredictionsPanel({
         token,
         body: { innings: Number(selectedInnings), over: Number(selectedOver), bucket },
       });
-      setStatusMsg(
-        `Saved! Predicted ${bucket} runs for Innings ${selectedInnings}, Over ${selectedOver}.`
-      );
+      const label = isNextMatchSelected
+        ? `Next match · Innings ${selectedInnings}, Over ${selectedOver}`
+        : `Innings ${selectedInnings}, Over ${selectedOver}`;
+      setStatusMsg(`Saved! Predicted ${bucket} runs for ${label}.`);
       await loadMyPredictions();
       if (onLeaderboardRefresh) onLeaderboardRefresh();
     } catch (err) {
@@ -93,8 +102,9 @@ export default function PredictionsPanel({
   }
 
   const allMyPicks = [
-    ...myPredictions.map((p) => ({ ...p, isCurrentMatch: true })),
-    ...pastPredictions.map((p) => ({ ...p, isCurrentMatch: false })),
+    ...nextMatchPredictions.map((p) => ({ ...p, tag: 'Next Match' })),
+    ...myPredictions.map((p) => ({ ...p, tag: 'Current' })),
+    ...pastPredictions.map((p) => ({ ...p, tag: 'Past' })),
   ];
 
   const myTotalPoints = allMyPicks.reduce((sum, p) => sum + (p.points || 0), 0);
@@ -115,49 +125,49 @@ export default function PredictionsPanel({
           <span
             role="status"
             className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-              allClosed || isLocked
-                ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                : isPicked
+              isPicked
                 ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                 : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
             }`}
           >
-            {allClosed ? 'ALL LOCKED' : isLocked ? 'LOCKED' : isPicked ? 'PICKED' : 'OPEN'}
+            {isPicked ? 'PICKED' : 'OPEN'}
           </span>
         </div>
 
         {/* Visual over chips showing exact OPEN / LOCKED / PICKED state */}
         <div className="mt-3">
-          <p className="text-xs text-slate-300 mb-1.5">Choose an over:</p>
+          <p className="text-xs text-slate-300 mb-1.5">Choose an open over:</p>
           <div className="grid grid-cols-3 gap-1.5">
             {slots.map((slot) => {
-              const active =
-                slot.innings === selectedInnings && slot.over === selectedOver;
-              const picked = myPredictions.some(
-                (p) => p.innings === slot.innings && p.over === slot.over
-              );
+              const key = slotKey(slot);
+              const active = activeSlot && slotKey(activeSlot) === key;
+              const picked = !slot.locked && isSlotPicked(slot);
               const statusText = slot.locked ? 'Locked' : picked ? 'Picked' : 'Open';
               return (
                 <button
-                  key={`${slot.innings}-${slot.over}`}
+                  key={key}
                   type="button"
+                  disabled={slot.locked}
                   onClick={() => {
-                    setSelectedInnings(slot.innings);
-                    setSelectedOver(slot.over);
+                    setSelectedKey(key);
                     setError('');
                     setStatusMsg('');
                   }}
                   aria-pressed={active}
                   className={`rounded-lg px-2 py-2 text-left border text-xs transition focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                    slot.isNextMatch ? 'col-span-3' : ''
+                  } ${
                     active
                       ? 'bg-emerald-600/25 border-emerald-500 text-white'
                       : slot.locked
-                      ? 'bg-slate-900/60 border-slate-800 text-slate-500'
+                      ? 'bg-slate-900/60 border-slate-800 text-slate-500 cursor-not-allowed opacity-70'
                       : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
                   }`}
                 >
                   <div className="font-semibold">
-                    Inn {slot.innings} · Ov {slot.over}
+                    {slot.isNextMatch
+                      ? `Next Match · Inn ${slot.innings} · Ov ${slot.over}`
+                      : `Inn ${slot.innings} · Ov ${slot.over}`}
                   </div>
                   <div
                     className={`text-[10px] mt-0.5 font-medium ${
@@ -174,9 +184,9 @@ export default function PredictionsPanel({
               );
             })}
           </div>
-          {allClosed && (
-            <p className="text-xs text-amber-300 mt-2">
-              All overs in this match have started. Next match opens at Innings 1, Over 1.
+          {isNextMatchSelected && (
+            <p className="text-xs text-emerald-300 mt-2">
+              Current match is in its last over — next match&apos;s Innings 1, Over 1 is open!
             </p>
           )}
         </div>
@@ -184,7 +194,10 @@ export default function PredictionsPanel({
         <form onSubmit={handleSubmit} className="mt-3 space-y-3">
           <fieldset>
             <legend className="text-xs text-slate-300 mb-1.5">
-              Runs Bucket for Innings {selectedInnings}, Over {selectedOver}
+              Runs Bucket for{' '}
+              {isNextMatchSelected
+                ? `Next Match · Innings ${selectedInnings}, Over ${selectedOver}`
+                : `Innings ${selectedInnings}, Over ${selectedOver}`}
             </legend>
             <div className="grid grid-cols-3 gap-2">
               {BUCKETS.map((b) => (
@@ -218,17 +231,13 @@ export default function PredictionsPanel({
 
           <button
             type="submit"
-            disabled={submitting || (user && (isLocked || isPicked || allClosed))}
+            disabled={submitting || (user && isPicked)}
             className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400"
           >
             {!user
               ? 'Log in to Predict'
-              : allClosed
-              ? 'Waiting for next match'
               : isPicked
               ? 'Already picked this over'
-              : isLocked
-              ? 'Over is locked'
               : submitting
               ? 'Submitting...'
               : `Submit Pick (${bucket} runs)`}
@@ -257,8 +266,8 @@ export default function PredictionsPanel({
                     className="flex items-center justify-between gap-2 rounded-lg bg-slate-800/60 px-3 py-2"
                   >
                     <span>
-                      <span className={p.isCurrentMatch ? 'text-white' : 'text-slate-400'}>
-                        {p.isCurrentMatch ? 'Current' : 'Past'} · Inn {p.innings}, Ov {p.over}:
+                      <span className={p.tag === 'Past' ? 'text-slate-400' : 'text-white'}>
+                        {p.tag} · Inn {p.innings}, Ov {p.over}:
                       </span>{' '}
                       <strong className="text-white">{p.bucket}</strong>
                     </span>

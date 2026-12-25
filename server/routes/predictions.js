@@ -1,8 +1,8 @@
 import express from 'express';
 import {
   isValidBucket,
-  isOverLocked,
   getCurrentLoop,
+  resolvePredictionTargetLoop,
 } from '../services/predictions.js';
 
 export function createPredictionsRouter({ store, requireAuth }) {
@@ -32,10 +32,17 @@ export function createPredictionsRouter({ store, requireAuth }) {
       }
 
       const lastBall = await store.getLastBall(matchId);
-      const currentLoop = getCurrentLoop(lastBall);
       const recentBalls = await store.getRecentBalls(matchId, 200);
 
-      if (isOverLocked(recentBalls, innings, over, currentLoop)) {
+      const target = resolvePredictionTargetLoop({
+        recentBalls,
+        lastBall,
+        innings,
+        over,
+        maxOvers,
+      });
+
+      if (target.locked) {
         return res.status(409).json({
           error: 'This over has already started and is locked',
         });
@@ -43,7 +50,7 @@ export function createPredictionsRouter({ store, requireAuth }) {
 
       const prediction = await store.createPrediction({
         matchId,
-        loopNumber: currentLoop,
+        loopNumber: target.loopNumber,
         userId: req.user.id,
         userName: req.user.name,
         innings,
@@ -51,7 +58,7 @@ export function createPredictionsRouter({ store, requireAuth }) {
         bucket,
       });
 
-      return res.status(201).json({ prediction });
+      return res.status(201).json({ prediction, isNextMatch: target.isNextMatch });
     } catch (err) {
       if (err && err.code === 11000) {
         return res.status(409).json({
@@ -68,12 +75,22 @@ export function createPredictionsRouter({ store, requireAuth }) {
       const lastBall = await store.getLastBall(matchId);
       const currentLoop = getCurrentLoop(lastBall);
       const predictions = await store.getUserPredictions(matchId, req.user.id, currentLoop);
+      const nextMatchPredictions = await store.getUserPredictions(
+        matchId,
+        req.user.id,
+        currentLoop + 1
+      );
       const pastPredictions = store.getUserAllPredictions
         ? (await store.getUserAllPredictions(matchId, req.user.id, 20)).filter(
-            (p) => p.loopNumber !== currentLoop
+            (p) => p.loopNumber < currentLoop
           )
         : [];
-      return res.json({ loopNumber: currentLoop, predictions, pastPredictions });
+      return res.json({
+        loopNumber: currentLoop,
+        predictions,
+        nextMatchPredictions,
+        pastPredictions,
+      });
     } catch {
       return res.status(500).json({ error: 'Could not load predictions' });
     }

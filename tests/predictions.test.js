@@ -111,4 +111,58 @@ describe('Predictions, locking, scoring, and leaderboard', () => {
     expect(loop2Pred.status).toBe(201);
     expect(loop2Pred.body.prediction.loopNumber).toBe(2);
   });
+
+  it('keeps next match Innings 1 Over 1 open during the last over of the match', async () => {
+    // Advance into Innings 2, Over 3 (last over of match, before final ball)
+    let ball = null;
+    while (!(ball?.innings === 2 && ball?.over === 3)) {
+      ball = await sim.emitNextBall();
+    }
+
+    // Other current-match overs stay locked (e.g., Inn 2 Over 2 -> 409)
+    const lockedOther = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 2, over: 2, bucket: '6-10' });
+    expect(lockedOther.status).toBe(409);
+
+    // Next match's Innings 1 Over 1 is OPEN (saved under loopNumber 2!)
+    const nextPick = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 1, over: 1, bucket: '6-10' });
+    expect(nextPick.status).toBe(201);
+    expect(nextPick.body.isNextMatch).toBe(true);
+    expect(nextPick.body.prediction.loopNumber).toBe(2);
+
+    // Duplicate pick for next match's Innings 1 Over 1 -> 409
+    const dupNext = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 1, over: 1, bucket: '11+' });
+    expect(dupNext.status).toBe(409);
+
+    // GET /predictions/me exposes nextMatchPredictions
+    const me = await request(app)
+      .get('/api/matches/demo/predictions/me')
+      .set('Authorization', `Bearer ${fan1Token}`);
+    expect(me.status).toBe(200);
+    expect(me.body.nextMatchPredictions).toHaveLength(1);
+    expect(me.body.nextMatchPredictions[0].innings).toBe(1);
+    expect(me.body.nextMatchPredictions[0].over).toBe(1);
+
+    // Finish match 1 and finish match 2 Innings 1 Over 1 (9 runs -> bucket '6-10' -> 10 pts)
+    while (!ball?.matchEnded) {
+      ball = await sim.emitNextBall();
+    }
+    let loop2Ball = null;
+    while (!(loop2Ball?.loopNumber === 2 && loop2Ball?.innings === 1 && loop2Ball?.over === 1 && loop2Ball?.legal && loop2Ball?.ballInOver === 6)) {
+      loop2Ball = await sim.emitNextBall();
+    }
+
+    const lb = await request(app).get('/api/matches/demo/leaderboard');
+    expect(lb.status).toBe(200);
+    expect(lb.body.leaderboard[0].name).toBe('Asha');
+    expect(lb.body.leaderboard[0].points).toBe(10);
+  });
 });

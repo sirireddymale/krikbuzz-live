@@ -25,12 +25,18 @@ describe('Step 1 fixes', () => {
     expect(sc1.overSlots.find((s) => s.innings === 1 && s.over === 3).locked).toBe(true);
     expect(sc1.overSlots.find((s) => s.innings === 2 && s.over === 1).locked).toBe(false);
 
-    // During Innings 2, Over 3 (not ended yet)
+    // During Innings 2, Over 3 (not ended yet) -> next match's Innings 1 Over 1 stays open!
     const inn2Over3 = [
       { seq: 30, loopNumber: 1, innings: 2, over: 3, ballInOver: 4, legal: true, battingTeam: 'AUS', bowlingTeam: 'IND', runs: 2, batterRuns: 2, isWicket: false, matchEnded: false },
     ];
     const sc2 = computeClientScorecard(inn2Over3, 3);
-    expect(sc2.nextOpenOver).toBeNull();
+    expect(sc2.nextOpenOver).toEqual({
+      innings: 1,
+      over: 1,
+      locked: false,
+      isNextMatch: true,
+    });
+    expect(sc2.overSlots.some((s) => s.isNextMatch && !s.locked)).toBe(true);
   });
 
   it('warms commentary cache from saved AI lines and ignores templates', async () => {

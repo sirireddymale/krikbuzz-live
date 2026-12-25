@@ -39,6 +39,27 @@ export function getCurrentLoop(lastBall) {
   return lastBall.matchEnded ? (lastBall.loopNumber || 1) + 1 : lastBall.loopNumber || 1;
 }
 
+// During the last over of the match (innings 2, final over, not ended yet),
+// keep the NEXT match's Innings 1 Over 1 open so fans always have an open pick.
+export function resolvePredictionTargetLoop({ recentBalls, lastBall, innings, over, maxOvers }) {
+  const currentLoop = getCurrentLoop(lastBall);
+  if (!isOverLocked(recentBalls, innings, over, currentLoop)) {
+    return { loopNumber: currentLoop, isNextMatch: false, locked: false };
+  }
+
+  const inLastOverOfMatch =
+    Boolean(lastBall) &&
+    !lastBall.matchEnded &&
+    lastBall.innings === 2 &&
+    lastBall.over >= maxOvers;
+
+  if (inLastOverOfMatch && innings === 1 && over === 1) {
+    return { loopNumber: currentLoop + 1, isNextMatch: true, locked: false };
+  }
+
+  return { loopNumber: currentLoop, isNextMatch: false, locked: true };
+}
+
 export async function scoreCompletedOverIfReady({ store, ball, onLeaderboardUpdate }) {
   // Only check when a legal ball completes an over (ballInOver === 6)
   if (!ball.legal || ball.ballInOver !== 6) {

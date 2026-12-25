@@ -19,8 +19,14 @@ export function computeClientScorecard(balls, oversPerInnings = 3) {
         slots.push({ innings: inn, over: ov, locked });
       }
     }
-    const nextOpenOver = slots.find((s) => !s.locked) || null;
-    return { slots, nextOpenOver };
+    const firstOpen = slots.find((s) => !s.locked);
+    if (!firstOpen) {
+      // During the last over of the match, keep the next match's Innings 1 Over 1 open
+      const nextMatchSlot = { innings: 1, over: 1, locked: false, isNextMatch: true };
+      slots.push(nextMatchSlot);
+      return { slots, nextOpenOver: nextMatchSlot };
+    }
+    return { slots, nextOpenOver: firstOpen };
   };
 
   if (!balls.length) {
