@@ -13,6 +13,7 @@ export default function PredictionsPanel({
   user,
   token,
   leaderboard,
+  leaderboardVersion = 0,
   onLeaderboardRefresh,
   onRequireLogin,
 }) {
@@ -24,6 +25,7 @@ export default function PredictionsPanel({
   const [myPredictions, setMyPredictions] = useState([]);
   const [nextMatchPredictions, setNextMatchPredictions] = useState([]);
   const [pastPredictions, setPastPredictions] = useState([]);
+  const [serverTotalPoints, setServerTotalPoints] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
@@ -41,6 +43,7 @@ export default function PredictionsPanel({
       setMyPredictions([]);
       setNextMatchPredictions([]);
       setPastPredictions([]);
+      setServerTotalPoints(0);
       return;
     }
     try {
@@ -48,14 +51,29 @@ export default function PredictionsPanel({
       setMyPredictions(data.predictions || []);
       setNextMatchPredictions(data.nextMatchPredictions || []);
       setPastPredictions(data.pastPredictions || []);
+      if (typeof data.totalPoints === 'number') {
+        setServerTotalPoints(data.totalPoints);
+      } else if (data.stats && typeof data.stats.points === 'number') {
+        setServerTotalPoints(data.stats.points);
+      }
     } catch {
       // ignore quietly
     }
   }
 
+  // Reload from server whenever user/token changes, an over/innings/loop changes,
+  // or a live WebSocket leaderboard update arrives right after an over is scored.
   useEffect(() => {
     loadMyPredictions();
-  }, [user, token, scorecard.loopNumber, scorecard.over]);
+  }, [
+    user,
+    token,
+    scorecard.loopNumber,
+    scorecard.innings,
+    scorecard.over,
+    scorecard.matchEnded,
+    leaderboardVersion,
+  ]);
 
   const activeSlot =
     slots.find((s) => slotKey(s) === selectedKey && !s.locked) || nextOpen;
@@ -83,15 +101,20 @@ export default function PredictionsPanel({
     setError('');
     setStatusMsg('');
     try {
-      await apiRequest(`/api/matches/${matchId}/predictions`, {
+      const data = await apiRequest(`/api/matches/${matchId}/predictions`, {
         method: 'POST',
         token,
         body: { innings: Number(selectedInnings), over: Number(selectedOver), bucket },
       });
-      const label = isNextMatchSelected
-        ? `Next match · Innings ${selectedInnings}, Over ${selectedOver}`
-        : `Innings ${selectedInnings}, Over ${selectedOver}`;
-      setStatusMsg(`Saved! Predicted ${bucket} runs for ${label}.`);
+      // Always build the confirmation message from the SAVED server prediction
+      const saved = data.prediction;
+      const savedInn = saved?.innings ?? selectedInnings;
+      const savedOver = saved?.over ?? selectedOver;
+      const savedBucket = saved?.bucket ?? bucket;
+      const label = data.isNextMatch
+        ? `Next match · Innings ${savedInn}, Over ${savedOver}`
+        : `Innings ${savedInn}, Over ${savedOver}`;
+      setStatusMsg(`Saved! Predicted ${savedBucket} runs for ${label}.`);
       await loadMyPredictions();
       if (onLeaderboardRefresh) onLeaderboardRefresh();
     } catch (err) {
@@ -107,7 +130,8 @@ export default function PredictionsPanel({
     ...pastPredictions.map((p) => ({ ...p, tag: 'Past' })),
   ];
 
-  const myTotalPoints = allMyPicks.reduce((sum, p) => sum + (p.points || 0), 0);
+  // Always match the exact server-computed total (same source as Leaderboard & Profile)
+  const myTotalPoints = serverTotalPoints;
 
   return (
     <div className="space-y-4">

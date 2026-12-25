@@ -59,6 +59,7 @@ export default function App() {
   const [showAuth, setShowAuth] = useState(false);
 
   const [leaderboard, setLeaderboard] = useState([]);
+  const [leaderboardVersion, setLeaderboardVersion] = useState(0);
   const [chatMessages, setChatMessages] = useState([]);
   const [inningsSummary, setInningsSummary] = useState(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -142,6 +143,7 @@ export default function App() {
     try {
       const data = await apiRequest(`/api/matches/${MATCH_ID}/leaderboard`);
       setLeaderboard(data.leaderboard || []);
+      setLeaderboardVersion((v) => v + 1);
     } catch {
       // ignore offline
     }
@@ -274,6 +276,7 @@ export default function App() {
             updateCommentary(msg.seq, msg.commentary, msg.source);
           } else if (msg.type === 'leaderboard') {
             setLeaderboard(msg.leaderboard || []);
+            setLeaderboardVersion((v) => v + 1);
           } else if (msg.type === 'chat' && msg.message) {
             setChatMessages((prev) => {
               if (prev.some((m) => m.id === msg.message.id)) return prev;
@@ -572,6 +575,7 @@ export default function App() {
                   user={user}
                   token={token}
                   leaderboard={leaderboard}
+                  leaderboardVersion={leaderboardVersion}
                   onLeaderboardRefresh={refreshLeaderboard}
                   onRequireLogin={() => setShowAuth(true)}
                 />

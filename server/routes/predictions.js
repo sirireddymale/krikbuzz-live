@@ -4,6 +4,7 @@ import {
   getCurrentLoop,
   resolvePredictionTargetLoop,
 } from '../services/predictions.js';
+import { computeUserStats } from '../services/stats.js';
 
 export function createPredictionsRouter({ store, requireAuth }) {
   const router = express.Router({ mergeParams: true });
@@ -80,16 +81,26 @@ export function createPredictionsRouter({ store, requireAuth }) {
         req.user.id,
         currentLoop + 1
       );
-      const pastPredictions = store.getUserAllPredictions
-        ? (await store.getUserAllPredictions(matchId, req.user.id, 20)).filter(
-            (p) => p.loopNumber < currentLoop
-          )
-        : [];
+      // Load ALL user predictions so totalPoints, rank, accuracy, and history match
+      // Leaderboard and Profile 100% (never truncated by a 20-item limit).
+      const allPredictions = store.getUserAllPredictions
+        ? await store.getUserAllPredictions(matchId, req.user.id, 1000)
+        : [...predictions, ...nextMatchPredictions];
+      const stats = computeUserStats(allPredictions);
+      const leaderboard = store.getLeaderboard ? await store.getLeaderboard(matchId) : [];
+      const rankRow = leaderboard.find((r) => r.userId === req.user.id);
+      const pastPredictions = allPredictions
+        .filter((p) => p.loopNumber < currentLoop)
+        .slice(0, 20);
+
       return res.json({
         loopNumber: currentLoop,
         predictions,
         nextMatchPredictions,
         pastPredictions,
+        totalPoints: stats.points,
+        stats,
+        rank: rankRow ? rankRow.rank : null,
       });
     } catch {
       return res.status(500).json({ error: 'Could not load predictions' });

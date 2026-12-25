@@ -165,4 +165,59 @@ describe('Predictions, locking, scoring, and leaderboard', () => {
     expect(lb.body.leaderboard[0].name).toBe('Asha');
     expect(lb.body.leaderboard[0].points).toBe(10);
   });
+
+  it('keeps picks totalPoints, Leaderboard, and Profile in exact sync for 10 and 3 points across loops', async () => {
+    // Inn 1 Over 1 scores 9 runs ('6-10') -> 10 pts
+    // Inn 1 Over 2 scores 13 runs ('11+') -> adjacent '6-10' gives 3 pts
+    const pick1 = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 1, over: 1, bucket: '6-10' });
+    expect(pick1.status).toBe(201);
+    expect(pick1.body.prediction.innings).toBe(1);
+    expect(pick1.body.prediction.over).toBe(1);
+
+    const pick2 = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan1Token}`)
+      .send({ innings: 1, over: 2, bucket: '6-10' });
+    expect(pick2.status).toBe(201);
+    expect(pick2.body.prediction.innings).toBe(1);
+    expect(pick2.body.prediction.over).toBe(2);
+
+    // Start Over 1 -> Over 1 is locked (409)
+    await sim.emitNextBall();
+    const locked = await request(app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${fan2Token}`)
+      .send({ innings: 1, over: 1, bucket: '6-10' });
+    expect(locked.status).toBe(409);
+
+    // Finish entire match so loopNumber advances to 2
+    for (let i = 1; i < sim.scriptLength; i += 1) {
+      await sim.emitNextBall();
+    }
+
+    // All three endpoints must agree: 10 + 3 = 13 points!
+    const lb = await request(app).get('/api/matches/demo/leaderboard');
+    const me = await request(app)
+      .get('/api/matches/demo/predictions/me')
+      .set('Authorization', `Bearer ${fan1Token}`);
+    const profile = await request(app)
+      .get('/api/auth/profile?matchId=demo')
+      .set('Authorization', `Bearer ${fan1Token}`);
+
+    expect(lb.body.leaderboard[0].points).toBe(13);
+    expect(me.body.totalPoints).toBe(13);
+    expect(me.body.stats.points).toBe(13);
+    expect(me.body.rank).toBe(1);
+    expect(profile.body.stats.points).toBe(13);
+    expect(profile.body.rank).toBe(1);
+
+    // Past scored picks stay separated from loop 2 (current loop predictions are empty)
+    expect(me.body.loopNumber).toBe(2);
+    expect(me.body.predictions).toHaveLength(0);
+    expect(me.body.pastPredictions).toHaveLength(2);
+    expect(me.body.pastPredictions.map((p) => p.points).sort((a, b) => b - a)).toEqual([10, 3]);
+  });
 });
