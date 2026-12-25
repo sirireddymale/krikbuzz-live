@@ -215,6 +215,25 @@ export default function App() {
       } finally {
         if (active) setLoading(false);
       }
+
+      // If a saved token exists, verify it is still valid; clear stale sessions cleanly
+      const savedToken = getSavedToken();
+      if (savedToken && active) {
+        try {
+          const meData = await apiRequest('/api/auth/me', { token: savedToken });
+          if (active && meData.user) {
+            setUser(meData.user);
+            setToken(savedToken);
+            saveAuth(savedToken, meData.user);
+          }
+        } catch (err) {
+          if (active && err.status === 401) {
+            clearAuth();
+            setUser(null);
+            setToken('');
+          }
+        }
+      }
     }
     loadInitial();
     return () => {
@@ -485,7 +504,7 @@ export default function App() {
             <div
               role="tablist"
               aria-label="Match sections"
-              className="flex gap-1 overflow-x-auto rounded-xl bg-slate-900 border border-slate-800 p-1"
+              className="flex flex-wrap gap-1 rounded-xl bg-slate-900 border border-slate-800 p-1"
             >
               {LIVE_TABS.map((tab, idx) => (
                 <button

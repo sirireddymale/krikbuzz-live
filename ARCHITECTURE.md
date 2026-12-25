@@ -9,51 +9,55 @@ A single Node.js service serves:
 4. **Demo Ball Simulator** running every 2.5 seconds
 
 ```
-Browser / Mobile PWA
+Browser / Mobile PWA (Home, Live, Leaderboard, Profile, Admin)
    |   HTTP (REST) + WebSocket (/ws?matchId=demo&since=<seq>)
    v
 Express + ws Server (ONE Render Web Service)
-   |-- Auth Middleware (JWT Bearer, fan/admin roles)
-   |-- Demo Simulator (2.5s loop, atomic seq counter)
-   |-- WebSocket Hub (replay buffer + live fan-out)
-   |-- Services (scorecard, predictions, moderation, commentary, ask, summary)
+   |-- Auth & Role Middleware (JWT Bearer, fan/admin)
+   |-- Demo Simulator (2.5s loop, 3 overs/innings, atomic seq counter)
+   |-- WebSocket Hub (replay buffer + live fan-out + watcher count)
+   |-- Services (scorecard, predictions, stats/streaks, moderation, commentary, ask, summary)
    v
 MongoDB Atlas (users, matches, counters, balls, predictions, chatmessages)
    |
-   +--> Groq API (optional, timeout-guarded, cached/fallback protected)
+   +--> Groq API (optional, reasoning-safe token floor, quota guard, cache/fallback)
 ```
 
-## Walkthrough Answers
+## Key Design Decisions
 
 ### 1. How does a reconnecting fan get missed balls?
-- The client stores `lastSeq` (the highest `seq` it has already rendered).
-- When the connection drops, the client auto-reconnects to `/ws?matchId=demo&since=<lastSeq>`.
+- The client tracks `lastSeq` (highest `seq` already displayed).
+- On disconnect, the client auto-reconnects to `/ws?matchId=demo&since=<lastSeq>`.
 - On the server (`server/ws/hub.js`):
-  1. The socket starts in `replaying = true` mode with a temporary `buffer`.
-  2. Any live balls broadcast during the DB read are pushed into `buffer`.
-  3. The server reads all balls with `seq > since` sorted ascending and sends them in order.
-  4. The server drains `buffer`, skipping any ball with `seq <= lastSentSeq` so there are **no gaps and no duplicates**.
-  5. Then `replaying` becomes `false` and future live balls stream directly.
-- The REST equivalent `GET /api/matches/:id/balls?since=<seq>` provides the same replay over HTTP.
+  1. The socket starts in `replaying = true` with a temporary `buffer`.
+  2. Live balls arriving during the DB read are queued into `buffer`.
+  3. All balls with `seq > since` are sent in ascending order.
+  4. `buffer` is drained, skipping any ball with `seq <= lastSentSeq` — **zero gaps, zero duplicates**.
+  5. `replaying` flips to `false` and future live balls stream directly.
 
 ### 2. How do you stop the AI from inventing stats?
-- **Ask the match (`server/services/ask.js`):** The LLM is strictly restricted to returning ONE label from a fixed allowlist (`SCORE`, `TOP_SCORER`, `TOP_BOWLER`, `BOUNDARIES`, `EXTRAS`, `LAST_OVER`, `LAST_BALL`, `TARGET`, or `UNKNOWN`). The server executes the corresponding deterministic function on stored MongoDB balls and formats the answer with real computed numbers. Unknown or future-looking questions return a polite refusal.
-- **Commentary (`server/services/commentary.js`):** Runs asynchronously after the ball is already broadcast (never blocks the feed). It receives only the single ball's JSON facts, caches repeated `eventKey` balls, only runs when `getWatcherCount(matchId) > 0`, and falls back to a deterministic template if Groq fails.
-- **Moderation (`server/services/moderation.js`):** Checks a fast local word list first, then asks Groq to reply only `ALLOW` or `BLOCK`, falling back cleanly to the word list if Groq is down.
+- **Ask the match (`server/services/ask.js`):** The LLM returns ONLY one label from a strict allowlist (`SCORE`, `TOP_SCORER`, `TOP_BOWLER`, `BOUNDARIES`, `EXTRAS`, `LAST_OVER`, `LAST_BALL`, `TARGET`, or `UNKNOWN`). The server computes all numbers deterministically from MongoDB balls and politely refuses out-of-scope questions.
+- **Commentary (`server/services/commentary.js`):** Runs asynchronously after WebSocket broadcast (never blocks the feed). Prompt forbids inventing fielder names or extra stats. Real AI lines are cached in memory and warmed from MongoDB on restart so repeated demo loops spend zero extra Groq calls. A daily-quota pause guard prevents hammering Groq after hitting `429`.
+- **Moderation (`server/services/moderation.js`):** Fast local word list runs first; pure emoji reactions bypass Groq (saving quota while still obeying the `5/10s` rate limit); text messages are checked by Groq (`ALLOW`/`BLOCK`) with word-list fallback.
 
-### 3. What breaks first at 100,000 fans?
-- **Single-process WebSocket fan-out & memory:** One Node.js process holding 100,000 open WebSocket connections will hit CPU/event-loop saturation and OS file-descriptor/memory limits first.
-- **How to scale it:**
+### 3. How are predictions, loops, streaks, and badges handled?
+- Every ball carries a `loopNumber`. Predictions have a unique compound index on `{ matchId, loopNumber, userId, innings, over }` so double picks return `409` and loops never clash.
+- During the final over of the match (`Inn 2, Ov 3`), `Inn 1, Ov 1` of `loopNumber + 1` stays open so fans always have an open pick.
+- `server/services/stats.js` computes real points, exact hits, accuracy, current streak, best streak, and earned badges directly from stored predictions.
+
+### 4. What breaks first at 100,000 fans?
+- **Single-process WebSocket fan-out & memory:** One Node.js process holding 100,000 open sockets hits CPU, memory, and OS file-descriptor limits first.
+- **Scaling plan:**
   1. Run multiple stateless Node/WS instances behind a load balancer.
-  2. Add **Redis Pub/Sub** so the simulator publishes each ball once to Redis and every WS instance fans it out to its local sockets.
-  3. Serve recent balls from a Redis cache so reconnecting fans don't hammer MongoDB with replay queries simultaneously.
-  4. Use a separate worker process for simulator + AI tasks so commentary/summary never compete with WebSocket fan-out.
+  2. Use **Redis Pub/Sub** so the simulator publishes once and every instance fans out to its local sockets.
+  3. Cache recent balls in Redis so reconnect bursts do not hit MongoDB directly.
+  4. Separate the simulator and AI worker from WebSocket fan-out processes.
 
 ## Data Model (MongoDB)
 
-- `users`: `{ email (unique), name, passwordHash, role: 'fan' | 'admin' }`
+- `users`: `{ email (unique), name, passwordHash, role: 'fan' | 'admin', favouriteTeam: 'IND' | 'AUS' | null }`
 - `matches`: `{ matchId (unique), title, teamA, teamB, oversPerInnings, status, currentInnings }`
-- `counters`: `{ _id: 'ball_seq:<matchId>', value }` — atomic `$inc` ensures `seq` strictly increases even after restarts
-- `balls`: `{ matchId, seq (unique per match), loopNumber, innings, over, ballInOver, legal, batter, bowler, runs, batterRuns, extras, extraType, isWicket, eventKey, description, commentary, timestamp }` (latest 10,000 kept)
-- `predictions`: unique index on `{ matchId, loopNumber, userId, innings, over }` prevents double predictions and keeps match loops separate
+- `counters`: `{ _id: 'ball_seq:<matchId>', value }` — atomic `$inc` keeps `seq` strictly increasing after restarts
+- `balls`: `{ matchId, seq (unique per match), loopNumber, innings, over, ballInOver, legal, batter, bowler, runs, batterRuns, extras, extraType, isWicket, wicketKind, eventKey, description, commentary, commentarySource, timestamp }` (latest 10,000 kept)
+- `predictions`: unique index on `{ matchId, loopNumber, userId, innings, over }`
 - `chatmessages`: `{ matchId, userId, userName, text, timestamp }`

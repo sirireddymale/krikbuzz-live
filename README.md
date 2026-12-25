@@ -1,18 +1,20 @@
 # Krikbuzz Live
 
-A real-time cricket match centre with live ball-by-ball updates, predictions, fan chat, AI commentary, and grounded Q&A — built with Node.js, Express, `ws`, React (Vite + Tailwind), MongoDB Atlas, and Groq.
+A real-time cricket match centre with live ball-by-ball updates, full scorecard, key moments, charts, predictions with streaks and badges, fan chat with moderation, AI commentary, and grounded Q&A — built with Node.js, Express, `ws`, React (Vite + Tailwind), MongoDB Atlas, and Groq.
 
 ## Features
 
-- **Auth & roles:** Signup always creates a `fan`. An `admin` account is seeded from environment variables. Admin-only endpoint for manual ball simulation.
-- **Always-live demo match (`demo`):** Fixed seeded cricket script, 1 ball every 2.5 seconds, looping forever with strictly increasing `seq` even after restarts (keeps latest 10,000 balls).
+- **Navigation (mobile bottom bar + desktop top nav):** `Home`, `Live`, `Leaderboard`, `Profile`, plus `Admin` (shown only to admins and enforced on the server).
+- **Auth, roles & profile:** Signup always creates a `fan`. Seeded `admin` account from environment variables. Profile displays real points, rank, accuracy, prediction history, streaks, badges, favourite team (`IND` / `AUS`), wicket alert settings, and log out.
+- **Always-live demo match (`demo`):** Fixed 3-over-per-innings cricket script, 1 ball every 2.5s, looping forever with strictly increasing `seq` even after restarts (keeps latest 10,000 balls).
 - **Zero-gap WebSocket replay:** Reconnecting clients send `?matchId=demo&since=<seq>` and get every missed ball in order before live balls, with no gaps or duplicates.
-- **Over predictions & leaderboard:** Predict `0-5`, `6-10`, or `11+` before an over starts. Locked when the over begins, one prediction per fan per over (unique DB index + `loopNumber` separation), scored `10` exact / `3` adjacent / `0` far.
-- **Live fan chat:** Realtime WebSocket broadcast, `5 messages / 10 seconds` rate limit (HTTP `429`), AI moderation with word-list backup (HTTP `422`).
-- **AI commentary (non-blocking):** Generated after ball fan-out, cached by `eventKey`, only runs when at least one fan is watching, falls back to a template if AI fails.
-- **Ask the match (zero hallucination):** AI only picks a predefined query label (`SCORE`, `TOP_SCORER`, `TOP_BOWLER`, `BOUNDARIES`, `EXTRAS`, `LAST_OVER`, `LAST_BALL`, `TARGET`, or `UNKNOWN`). The server calculates every number from stored balls and refuses out-of-scope questions.
-- **Innings summary:** Automatic 3-highlight summary at the end of each innings (with template fallback).
-- **Offline PWA scorecard:** Service worker + `localStorage` cache so the scorecard remains viewable offline.
+- **Full scorecard & live stats:** Batting (R, B, 4s, 6s, SR), bowling (O, R, W, Econ), extras breakdown (wides, no-balls), fall of wickets, current partnership, CRR & RRR. Tap any player to inspect their live stats modal.
+- **Key moments & charts:** Filterable timeline (wickets, sixes, fours, milestones), Runs Per Over bar chart, and IND vs AUS Run Race cumulative SVG chart.
+- **Predictions, streaks & leaderboard:** Predict `0-5`, `6-10`, or `11+` for any open over. Always auto-selects the first open over; during the final over of the match, keeps next match's Innings 1 Over 1 open. Unique DB index prevents double picks; server computes streaks, accuracy, and badges (`First Pick`, `Sharp Eye`, `Hot Streak`, `Regular`, `Century Club`).
+- **Live fan chat & quick reactions:** Realtime WebSocket broadcast, `5 messages / 10s` rate limit (`429`) shared by text and quick emoji reactions, AI moderation (`422`) with word-list backup.
+- **AI commentary (non-blocking) & innings summary:** Generated after ball fan-out, cached in memory and warmed from MongoDB on restart (saves free Groq quota), only runs when someone is watching, honest `AI` / `Auto` badges, daily quota pause guard, and template fallback. Collapsible Previous Innings Summary card with 3 highlights.
+- **Ask the match (zero hallucination):** AI only picks a predefined query label (`SCORE`, `TOP_SCORER`, `TOP_BOWLER`, `BOUNDARIES`, `EXTRAS`, `LAST_OVER`, `LAST_BALL`, `TARGET`, or `UNKNOWN`). The server computes every number from stored balls and safely refuses out-of-scope questions. Includes voice input (`Mic`) via the Web Speech API.
+- **PWA, alerts, animations & share:** Install button (`beforeinstallprompt`), offline scorecard cache (`sw.js` + `localStorage`), wicket alerts toggle (`Alerts ON/OFF`), big 4/6/W animation with `prefers-reduced-motion` support, and Share score button.
 
 ## Quick Start
 
@@ -62,12 +64,17 @@ A real-time cricket match centre with live ball-by-ball updates, predictions, fa
 | GET | `/api/health` | Returns `{ "status": "ok" }` |
 | POST | `/api/auth/signup` | Create fan account, returns `{ token, user }` |
 | POST | `/api/auth/login` | Log in, returns `{ token, user }` |
+| GET | `/api/auth/profile` | Auth required — real points, rank, accuracy, streaks, badges, history |
+| PATCH | `/api/auth/profile` | Auth required — update `favouriteTeam` (`IND`, `AUS`, or `null`) |
 | GET | `/api/matches` | List matches (includes `demo`) |
 | GET | `/api/matches/:id/balls?since=<seq>` | REST replay of balls after `seq` |
-| GET | `/api/matches/:id/scorecard` | Current computed scorecard |
-| POST | `/api/matches/:id/predictions` | Predict `0-5`, `6-10`, or `11+` for upcoming over |
-| GET | `/api/matches/:id/leaderboard` | Live prediction leaderboard |
-| POST | `/api/matches/:id/chat` | Send chat message (429 rate limit, 422 moderation) |
+| GET | `/api/matches/:id/scorecard` | Current computed full scorecard |
+| POST | `/api/matches/:id/predictions` | Predict `0-5`, `6-10`, or `11+` for an open over |
+| GET | `/api/matches/:id/predictions/me` | Auth required — current, next-match, and past picks |
+| GET | `/api/matches/:id/leaderboard` | Live leaderboard with streaks, accuracy, and badges |
+| POST | `/api/matches/:id/chat` | Send chat message or reaction (`429` rate limit, `422` moderation) |
 | POST | `/api/matches/:id/ask` | Grounded Q&A from stored match data |
-| POST | `/api/matches/:id/simulate` | Admin-only manual ball simulation |
-| WS | `/ws?matchId=<id>&since=<seq>` | Live ball stream with replay |
+| GET | `/api/matches/:id/summary` | Latest innings summary |
+| POST | `/api/matches/:id/simulate` | Admin only — simulate next or custom ball |
+| GET | `/api/admin/overview` | Admin only — DB counts, watchers, and Groq status |
+| WS | `/ws?matchId=<id>&since=<seq>` | Live ball, commentary, leaderboard, chat, and summary stream |
