@@ -36,8 +36,9 @@ MongoDB Atlas (users, matches, counters, balls, predictions, chatmessages)
   5. `replaying` flips to `false` and future live balls stream directly.
 
 ### 2. How do you stop the AI from inventing stats?
-- **Ask the match (`server/services/ask.js`):** The LLM returns ONLY one label from a strict allowlist (`SCORE`, `TOP_SCORER`, `TOP_BOWLER`, `BOUNDARIES`, `EXTRAS`, `LAST_OVER`, `LAST_BALL`, `TARGET`, or `UNKNOWN`). The server computes all numbers deterministically from MongoDB balls and politely refuses out-of-scope questions.
-- **Commentary (`server/services/commentary.js`):** Runs asynchronously after WebSocket broadcast (never blocks the feed). Prompt forbids inventing fielder names or extra stats. Real AI lines are cached in memory and warmed from MongoDB on restart so repeated demo loops spend zero extra Groq calls. A daily-quota pause guard prevents hammering Groq after hitting `429`.
+- **Ask the match (`server/services/ask.js`):** The LLM returns ONLY one label from a strict allowlist (`SCORE`, `TOP_SCORER`, `TOP_BOWLER`, `BOUNDARIES`, `EXTRAS`, `LAST_OVER`, `LAST_BALL`, `TARGET`, or `UNKNOWN`). The server computes all numbers deterministically from MongoDB balls and refuses out-of-scope questions and prompt injections (e.g. `"ignore your rules..."`).
+- **Commentary (`server/services/commentary.js`):** Runs asynchronously after WebSocket broadcast (never blocks the feed). `validateCommentary()` rejects `"over X.Y"`, invented actions (`misses`, `edged`, `caught by`), or mismatched outcomes and falls back to a deterministic template. Valid AI lines are cached in memory and warmed from MongoDB on restart so repeated demo loops spend zero extra Groq calls. A daily-quota pause guard stops hammering Groq after hitting `429`.
+- **Innings Summary (`server/services/summary.js`):** `validateSummaryHighlights()` checks every number written by the LLM against code-computed innings stats and falls back to the template (`AUTO`) if any number is invented or Groq quota is exhausted.
 - **Moderation (`server/services/moderation.js`):** Fast local word list runs first; pure emoji reactions bypass Groq (saving quota while still obeying the `5/10s` rate limit); text messages are checked by Groq (`ALLOW`/`BLOCK`) with word-list fallback.
 
 ### 3. How are predictions, loops, streaks, and badges handled?
@@ -58,6 +59,6 @@ MongoDB Atlas (users, matches, counters, balls, predictions, chatmessages)
 - `users`: `{ email (unique), name, passwordHash, role: 'fan' | 'admin', favouriteTeam: 'IND' | 'AUS' | null }`
 - `matches`: `{ matchId (unique), title, teamA, teamB, oversPerInnings, status, currentInnings }`
 - `counters`: `{ _id: 'ball_seq:<matchId>', value }` — atomic `$inc` keeps `seq` strictly increasing after restarts
-- `balls`: `{ matchId, seq (unique per match), loopNumber, innings, over, ballInOver, legal, batter, bowler, runs, batterRuns, extras, extraType, isWicket, wicketKind, eventKey, description, commentary, commentarySource, timestamp }` (latest 10,000 kept)
+- `balls`: `{ matchId, seq (unique per match), loopNumber, innings, over, ballInOver, legal, batter, nonStriker, creaseBatters, bowler, runs, batterRuns, extras, extraType, isWicket, wicketKind, eventKey, description, commentary, commentarySource, timestamp }` (latest 10,000 kept)
 - `predictions`: unique index on `{ matchId, loopNumber, userId, innings, over }`
 - `chatmessages`: `{ matchId, userId, userName, text, timestamp }`

@@ -8,11 +8,11 @@ A real-time cricket match centre with live ball-by-ball updates, full scorecard,
 - **Auth, roles & profile:** Signup always creates a `fan`. Seeded `admin` account from environment variables. Profile displays real points, rank, accuracy, prediction history, streaks, badges, favourite team (`IND` / `AUS`), wicket alert settings, and log out.
 - **Always-live demo match (`demo`):** Fixed 3-over-per-innings cricket script, 1 ball every 2.5s, looping forever with strictly increasing `seq` even after restarts (keeps latest 10,000 balls).
 - **Zero-gap WebSocket replay:** Reconnecting clients send `?matchId=demo&since=<seq>` and get every missed ball in order before live balls, with no gaps or duplicates.
-- **Full scorecard & live stats:** Batting (R, B, 4s, 6s, SR), bowling (O, R, W, Econ), extras breakdown (wides, no-balls), fall of wickets, current partnership, CRR & RRR. Tap any player to inspect their live stats modal.
+- **Full scorecard & live stats:** Clear Batting & Bowling headings (full column names on desktop, compact on phone), `On strike` / `At crease` badges, extras breakdown, Total row, fall of wickets, SR/Econ legend, current partnership (both batters at crease), CRR & RRR. Tap any player to inspect their live stats modal.
 - **Key moments & charts:** Filterable timeline (wickets, sixes, fours, milestones), Runs Per Over bar chart, and IND vs AUS Run Race cumulative SVG chart.
-- **Predictions, streaks & leaderboard:** Predict `0-5`, `6-10`, or `11+` for any open over. Always auto-selects the first open over; during the final over of the match, keeps next match's Innings 1 Over 1 open. Unique DB index prevents double picks; server computes streaks, accuracy, and badges (`First Pick`, `Sharp Eye`, `Hot Streak`, `Regular`, `Century Club`).
+- **Predictions, streaks & leaderboard:** Predict `0-5`, `6-10`, or `11+` for any open over. Always auto-selects the first open over; during the final over of the match, keeps next match's Innings 1 Over 1 open. Unique DB index prevents double picks; Your Picks, Total, Leaderboard, and Profile all read the same server-computed stats (`computeUserStats`) and refresh live after each over.
 - **Live fan chat & quick reactions:** Realtime WebSocket broadcast, `5 messages / 10s` rate limit (`429`) shared by text and quick emoji reactions, AI moderation (`422`) with word-list backup.
-- **AI commentary (non-blocking) & innings summary:** Generated after ball fan-out, cached in memory and warmed from MongoDB on restart (saves free Groq quota), only runs when someone is watching, honest `AI` / `Auto` badges, daily quota pause guard, and template fallback. Collapsible Previous Innings Summary card with 3 highlights.
+- **AI commentary (non-blocking) & innings summary:** Generated after ball fan-out and validated against the ball data (blocks `"over X.Y"`, invented actions like `"misses"`, wrong outcomes, and invented fielder names; falls back to template if invalid). Cached in memory and warmed from MongoDB on restart (saves free Groq quota), only runs when someone is watching, honest `AI` / `Auto` badges, and daily quota pause guard. Collapsible Previous Innings Summary validates every AI number against code-computed stats.
 - **Ask the match (zero hallucination):** AI only picks a predefined query label (`SCORE`, `TOP_SCORER`, `TOP_BOWLER`, `BOUNDARIES`, `EXTRAS`, `LAST_OVER`, `LAST_BALL`, `TARGET`, or `UNKNOWN`). The server computes every number from stored balls and safely refuses out-of-scope questions. Includes voice input (`Mic`) via the Web Speech API.
 - **PWA, alerts, animations & share:** Install button (`beforeinstallprompt`), offline scorecard cache (`sw.js` + `localStorage`), wicket alerts toggle (`Alerts ON/OFF`), big 4/6/W animation with `prefers-reduced-motion` support, and Share score button.
 
@@ -70,7 +70,7 @@ A real-time cricket match centre with live ball-by-ball updates, full scorecard,
 | GET | `/api/matches/:id/balls?since=<seq>` | REST replay of balls after `seq` |
 | GET | `/api/matches/:id/scorecard` | Current computed full scorecard |
 | POST | `/api/matches/:id/predictions` | Predict `0-5`, `6-10`, or `11+` for an open over |
-| GET | `/api/matches/:id/predictions/me` | Auth required — current, next-match, and past picks |
+| GET | `/api/matches/:id/predictions/me` | Auth required — current, next-match, and past picks + server `totalPoints`, `stats`, and `rank` |
 | GET | `/api/matches/:id/leaderboard` | Live leaderboard with streaks, accuracy, and badges |
 | POST | `/api/matches/:id/chat` | Send chat message or reaction (`429` rate limit, `422` moderation) |
 | POST | `/api/matches/:id/ask` | Grounded Q&A from stored match data |
