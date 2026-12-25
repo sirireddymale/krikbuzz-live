@@ -1,18 +1,19 @@
 import React, { useState } from 'react';
 import { apiRequest } from '../api.js';
 
+const QUICK_REACTIONS = ['🔥', '6️⃣', '4️⃣', '👏', '😱', '🏏'];
+
 export default function ChatPanel({ matchId, messages, user, token, onRequireLogin }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
 
-  async function handleSend(e) {
-    e.preventDefault();
+  async function sendChatText(rawText) {
     if (!user) {
       onRequireLogin();
       return;
     }
-    const clean = text.trim();
+    const clean = rawText.trim();
     if (!clean) return;
 
     setSending(true);
@@ -37,6 +38,11 @@ export default function ChatPanel({ matchId, messages, user, token, onRequireLog
     }
   }
 
+  function handleSend(e) {
+    e.preventDefault();
+    sendChatText(text);
+  }
+
   return (
     <section aria-label="Fan chat" className="rounded-2xl bg-slate-900 border border-slate-800 p-4 flex flex-col">
       <div className="flex items-center justify-between mb-2">
@@ -57,6 +63,23 @@ export default function ChatPanel({ matchId, messages, user, token, onRequireLog
             </div>
           ))
         )}
+      </div>
+
+      {/* Quick reactions use the EXACT same chat endpoint & rate limit (5 / 10s) */}
+      <div className="mt-2.5 flex items-center gap-1.5 flex-wrap" aria-label="Quick reactions">
+        <span className="text-[11px] text-slate-400 mr-1">React:</span>
+        {QUICK_REACTIONS.map((emoji) => (
+          <button
+            key={emoji}
+            type="button"
+            disabled={sending}
+            onClick={() => sendChatText(emoji)}
+            aria-label={`Send reaction ${emoji}`}
+            className="rounded-full bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 px-2.5 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400"
+          >
+            {emoji}
+          </button>
+        ))}
       </div>
 
       {error && (

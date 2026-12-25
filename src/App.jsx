@@ -12,6 +12,9 @@ import AskPanel from './components/AskPanel.jsx';
 import AuthModal from './components/AuthModal.jsx';
 import BigEventBanner from './components/BigEventBanner.jsx';
 import RunsPerOverChart from './components/RunsPerOverChart.jsx';
+import RunRaceChart from './components/RunRaceChart.jsx';
+import KeyMomentsTimeline from './components/KeyMomentsTimeline.jsx';
+import PlayerStatsModal from './components/PlayerStatsModal.jsx';
 import { computeClientScorecard } from './scorecard.js';
 import { apiRequest, clearAuth, getSavedToken, getSavedUser, saveAuth } from './api.js';
 
@@ -31,6 +34,8 @@ function loadCachedBalls() {
 const LIVE_TABS = [
   { id: 'feed', label: 'Feed' },
   { id: 'scorecard', label: 'Scorecard' },
+  { id: 'moments', label: 'Moments' },
+  { id: 'charts', label: 'Charts' },
   { id: 'predict', label: 'Predict' },
   { id: 'chat', label: 'Chat' },
   { id: 'ask', label: 'Ask' },
@@ -61,6 +66,7 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [alertsOn, setAlertsOn] = useState(() => localStorage.getItem(ALERTS_KEY) === 'true');
   const [bigEvent, setBigEvent] = useState(null);
+  const [selectedPlayer, setSelectedPlayer] = useState(null);
 
   const lastSeqRef = useRef(cached.length ? cached[cached.length - 1].seq : 0);
   const seenSeqsRef = useRef(new Set(cached.map((b) => b.seq)));
@@ -519,14 +525,25 @@ export default function App() {
               aria-labelledby={`tab-${activeTab}`}
             >
               {activeTab === 'feed' && (
-                <div className="space-y-4">
-                  <RunsPerOverChart scorecard={scorecard} />
-                  <BallFeed balls={balls} loading={loading} error={error} />
-                </div>
+                <BallFeed balls={balls} loading={loading} error={error} />
               )}
 
               {activeTab === 'scorecard' && (
-                <FullScorecard scorecard={scorecard} />
+                <FullScorecard
+                  scorecard={scorecard}
+                  onSelectPlayer={setSelectedPlayer}
+                />
+              )}
+
+              {activeTab === 'moments' && (
+                <KeyMomentsTimeline moments={scorecard.keyMoments || []} />
+              )}
+
+              {activeTab === 'charts' && (
+                <div className="space-y-4">
+                  <RunsPerOverChart scorecard={scorecard} />
+                  <RunRaceChart scorecard={scorecard} />
+                </div>
               )}
 
               {activeTab === 'predict' && (
@@ -585,6 +602,12 @@ export default function App() {
       </nav>
 
       <BigEventBanner event={bigEvent} />
+
+      <PlayerStatsModal
+        player={selectedPlayer}
+        scorecard={scorecard}
+        onClose={() => setSelectedPlayer(null)}
+      />
 
       {showAuth && (
         <AuthModal

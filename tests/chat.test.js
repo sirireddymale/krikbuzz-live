@@ -93,6 +93,22 @@ describe('Fan chat, rate limit (429), and moderation (422)', () => {
     expect(blocked.status).toBe(422);
   });
 
+  it('quick emoji reactions obey the exact same 5/10s rate limit (429)', async () => {
+    for (let i = 1; i <= 5; i += 1) {
+      const ok = await request(app)
+        .post('/api/matches/demo/chat')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ text: '🔥' });
+      expect(ok.status).toBe(201);
+    }
+
+    const limited = await request(app)
+      .post('/api/matches/demo/chat')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ text: '6️⃣' });
+    expect(limited.status).toBe(429);
+  });
+
   it('enforces rate limit of 5 messages per 10 seconds with HTTP 429', async () => {
     for (let i = 1; i <= 5; i += 1) {
       const ok = await request(app)

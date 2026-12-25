@@ -36,12 +36,20 @@ export async function moderateMessage(text, { apiKey, model, groqFn = callGroq }
     return localCheck;
   }
 
-  // 2. If Groq is not configured, allow based on word list
+  // 2. Quick emoji-only reactions are safe and save AI quota (still rate-limited!)
+  if (
+    /\p{Extended_Pictographic}|\u20E3/u.test(text) &&
+    /^[\p{Extended_Pictographic}\uFE0F\u20E3\s\d]+$/u.test(text)
+  ) {
+    return { blocked: false, source: 'emoji', reason: null };
+  }
+
+  // 3. If Groq is not configured, allow based on word list
   if (!apiKey) {
     return { blocked: false, source: 'wordlist', reason: null };
   }
 
-  // 3. Ask Groq to classify strictly as ALLOW or BLOCK
+  // 4. Ask Groq to classify strictly as ALLOW or BLOCK
   try {
     const reply = await groqFn({
       apiKey,
