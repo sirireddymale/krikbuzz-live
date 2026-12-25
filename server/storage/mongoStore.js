@@ -4,6 +4,7 @@ import { Counter } from '../models/Counter.js';
 import { Ball } from '../models/Ball.js';
 import { Prediction } from '../models/Prediction.js';
 import { ChatMessage } from '../models/ChatMessage.js';
+import { computeUserStats } from '../services/stats.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
 
@@ -14,6 +15,7 @@ function formatUser(doc) {
     email: doc.email,
     name: doc.name,
     role: doc.role,
+    favouriteTeam: doc.favouriteTeam || null,
     passwordHash: doc.passwordHash,
   };
 }
@@ -111,6 +113,25 @@ export function createMongoStore() {
         role,
       });
       return formatUser(doc);
+    },
+
+    async updateUserFavouriteTeam(id, favouriteTeam) {
+      const doc = await User.findByIdAndUpdate(
+        id,
+        { $set: { favouriteTeam } },
+        { new: true }
+      ).lean();
+      return formatUser(doc);
+    },
+
+    async getAdminCounts(matchId) {
+      const [users, balls, predictions, chatMessages] = await Promise.all([
+        User.countDocuments(),
+        Ball.countDocuments({ matchId }),
+        Prediction.countDocuments({ matchId }),
+        ChatMessage.countDocuments({ matchId }),
+      ]);
+      return { users, balls, predictions, chatMessages };
     },
 
     async listMatches() {
@@ -255,30 +276,32 @@ export function createMongoStore() {
     },
 
     async getLeaderboard(matchId) {
-      const rows = await Prediction.aggregate([
-        { $match: { matchId } },
-        {
-          $group: {
-            _id: '$userId',
-            name: { $first: '$userName' },
-            points: { $sum: '$points' },
-            predictions: { $sum: 1 },
-            correct: {
-              $sum: { $cond: [{ $eq: ['$points', 10] }, 1, 0] },
-            },
-          },
-        },
-        { $sort: { points: -1, correct: -1, name: 1 } },
-        { $limit: 50 },
-      ]);
-      return rows.map((row, idx) => ({
-        rank: idx + 1,
-        userId: row._id,
-        name: row.name,
-        points: row.points,
-        predictions: row.predictions,
-        correct: row.correct,
-      }));
+      const docs = await Prediction.find({ matchId }).lean();
+      const byUser = new Map();
+      for (const doc of docs) {
+        if (!byUser.has(doc.userId)) {
+          byUser.set(doc.userId, { name: doc.userName, preds: [] });
+        }
+        byUser.get(doc.userId).preds.push(formatPrediction(doc));
+      }
+
+      const rows = Array.from(byUser.entries()).map(([userId, info]) => {
+        const stats = computeUserStats(info.preds);
+        return {
+          userId,
+          name: info.name,
+          points: stats.points,
+          predictions: stats.totalPredictions,
+          correct: stats.exactHits,
+          accuracy: stats.accuracy,
+          currentStreak: stats.currentStreak,
+          bestStreak: stats.bestStreak,
+          badges: stats.badges,
+        };
+      });
+
+      rows.sort((a, b) => b.points - a.points || b.correct - a.correct || a.name.localeCompare(b.name));
+      return rows.slice(0, 50).map((row, idx) => ({ rank: idx + 1, ...row }));
     },
 
     async saveChatMessage(data) {

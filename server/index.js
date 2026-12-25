@@ -59,6 +59,7 @@ async function start() {
     groqApiKey: config.groqApiKey,
     groqModel: config.groqModel,
     summaryService,
+    getWatcherCount: (matchId) => (wsHub ? wsHub.getWatcherCount(matchId) : 0),
     onChatMessage: (matchId, message) => {
       if (wsHub) wsHub.broadcast(matchId, { type: 'chat', message });
     },

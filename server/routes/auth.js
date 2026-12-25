@@ -1,6 +1,7 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import { createToken, publicUser } from '../middleware/auth.js';
+import { computeUserStats } from '../services/stats.js';
 
 function isValidEmail(email) {
   return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
@@ -75,6 +76,42 @@ export function createAuthRouter({ store, jwtSecret, requireAuth }) {
 
   router.get('/me', requireAuth, (req, res) => {
     res.json({ user: req.user });
+  });
+
+  // Profile with real computed stats, rank, prediction history, accuracy, streaks & badges
+  router.get('/profile', requireAuth, async (req, res) => {
+    try {
+      const matchId = req.query.matchId || 'demo';
+      const user = await store.findUserById(req.user.id);
+      const history = store.getUserAllPredictions
+        ? await store.getUserAllPredictions(matchId, req.user.id, 100)
+        : [];
+      const stats = computeUserStats(history);
+      const leaderboard = store.getLeaderboard ? await store.getLeaderboard(matchId) : [];
+      const rankRow = leaderboard.find((r) => r.userId === req.user.id);
+
+      return res.json({
+        user: publicUser(user),
+        rank: rankRow ? rankRow.rank : null,
+        stats,
+        history: history.slice(0, 30),
+      });
+    } catch {
+      return res.status(500).json({ error: 'Could not load profile' });
+    }
+  });
+
+  router.patch('/profile', requireAuth, async (req, res) => {
+    try {
+      const fav = req.body?.favouriteTeam ?? null;
+      if (fav !== null && fav !== 'IND' && fav !== 'AUS') {
+        return res.status(400).json({ error: 'favouriteTeam must be IND, AUS, or null' });
+      }
+      const updated = await store.updateUserFavouriteTeam(req.user.id, fav);
+      return res.json({ user: publicUser(updated) });
+    } catch {
+      return res.status(500).json({ error: 'Could not update profile' });
+    }
   });
 
   return router;

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { computeUserStats } from '../services/stats.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
 
@@ -43,10 +44,27 @@ export function createMemoryStore() {
         name: name.trim(),
         passwordHash,
         role,
+        favouriteTeam: null,
       };
       usersByEmail.set(cleanEmail, user);
       usersById.set(user.id, user);
       return { ...user };
+    },
+
+    async updateUserFavouriteTeam(id, favouriteTeam) {
+      const user = usersById.get(String(id));
+      if (!user) return null;
+      user.favouriteTeam = favouriteTeam;
+      return { ...user };
+    },
+
+    async getAdminCounts(matchId) {
+      return {
+        users: usersById.size,
+        balls: getMatchBalls(matchId).length,
+        predictions: predictions.filter((p) => p.matchId === matchId).length,
+        chatMessages: chatMessages.filter((m) => m.matchId === matchId).length,
+      };
     },
 
     async listMatches() {
@@ -197,20 +215,25 @@ export function createMemoryStore() {
       for (const p of predictions) {
         if (p.matchId !== matchId) continue;
         if (!byUser.has(p.userId)) {
-          byUser.set(p.userId, {
-            userId: p.userId,
-            name: p.userName,
-            points: 0,
-            predictions: 0,
-            correct: 0,
-          });
+          byUser.set(p.userId, { name: p.userName, preds: [] });
         }
-        const entry = byUser.get(p.userId);
-        entry.points += p.points;
-        entry.predictions += 1;
-        if (p.points === 10) entry.correct += 1;
+        byUser.get(p.userId).preds.push(p);
       }
-      return Array.from(byUser.values())
+      return Array.from(byUser.entries())
+        .map(([userId, info]) => {
+          const stats = computeUserStats(info.preds);
+          return {
+            userId,
+            name: info.name,
+            points: stats.points,
+            predictions: stats.totalPredictions,
+            correct: stats.exactHits,
+            accuracy: stats.accuracy,
+            currentStreak: stats.currentStreak,
+            bestStreak: stats.bestStreak,
+            badges: stats.badges,
+          };
+        })
         .sort((a, b) => b.points - a.points || b.correct - a.correct || a.name.localeCompare(b.name))
         .slice(0, 50)
         .map((entry, idx) => ({ rank: idx + 1, ...entry }));
