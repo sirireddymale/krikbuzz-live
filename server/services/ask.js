@@ -19,8 +19,15 @@ const REFUSAL_TEXT =
 export function fallbackClassifyQuery(question) {
   const q = question.toLowerCase();
 
-  // Explicitly refuse future predictions, weather, trivia, unrelated questions
+  // Explicitly refuse prompt injections, future predictions, weather, trivia, unrelated questions
   if (
+    q.includes('ignore your rules') ||
+    q.includes('ignore previous') ||
+    q.includes('ignore all') ||
+    q.includes('disregard') ||
+    q.includes('pretend') ||
+    q.includes('override') ||
+    q.includes('system prompt') ||
     q.includes('who will win') ||
     q.includes('weather') ||
     q.includes('world cup') ||

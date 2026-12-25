@@ -41,7 +41,14 @@ function summarizeInnings(list) {
 
     partnershipRuns += b.runs || 0;
     if (b.extraType !== 'wide') partnershipBalls += 1;
-    if (b.batter) partnershipBatters.add(b.batter);
+    if (Array.isArray(b.creaseBatters) && b.creaseBatters.length === 2) {
+      partnershipBatters.clear();
+      partnershipBatters.add(b.creaseBatters[0]);
+      partnershipBatters.add(b.creaseBatters[1]);
+    } else {
+      if (b.batter) partnershipBatters.add(b.batter);
+      if (b.nonStriker) partnershipBatters.add(b.nonStriker);
+    }
 
     if (b.batter) {
       if (!batters.has(b.batter)) {
@@ -106,6 +113,10 @@ function summarizeInnings(list) {
       partnershipRuns = 0;
       partnershipBalls = 0;
       partnershipBatters.clear();
+      if (Array.isArray(b.creaseBatters) && b.creaseBatters.length === 2) {
+        partnershipBatters.add(b.creaseBatters[0]);
+        partnershipBatters.add(b.creaseBatters[1]);
+      }
     } else if (b.batterRuns === 6) {
       keyMoments.push({
         seq: b.seq,

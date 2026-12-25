@@ -61,6 +61,8 @@ export function createDemoSimulator({
         battingTeam: customOverride?.battingTeam ?? template.battingTeam,
         bowlingTeam: customOverride?.bowlingTeam ?? template.bowlingTeam,
         batter: customOverride?.batter ?? template.batter,
+        nonStriker: customOverride?.nonStriker ?? template.nonStriker,
+        creaseBatters: customOverride?.creaseBatters ?? template.creaseBatters,
         bowler: customOverride?.bowler ?? template.bowler,
         runs: customOverride?.runs ?? template.runs,
         batterRuns: customOverride?.batterRuns ?? template.batterRuns,

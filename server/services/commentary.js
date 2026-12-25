@@ -1,5 +1,8 @@
 import { callGroq } from './groq.js';
 
+const BANNED_ACTION_PATTERN =
+  /\b(miss(es|ed|ing)?|beaten|edged?|nicks?|drops?|dropped|dives?|diving|direct hit|caught by|lbw appeal|umpire|crowd|stadium|stands)\b/i;
+
 export function buildTemplateCommentary(ball) {
   if (ball.isWicket) {
     return `Huge blow! ${ball.bowler} gets ${ball.batter} out (${ball.wicketKind})!`;
@@ -24,6 +27,29 @@ export function buildTemplateCommentary(ball) {
   return `${ball.batter} works ${ball.bowler} for ${ball.batterRuns} run${ball.batterRuns === 1 ? '' : 's'}.`;
 }
 
+// Validate AI commentary against the actual ball data so it never says "over 0.4"
+// or invents actions like "misses" / "caught by <bowler>" / wrong outcome.
+export function validateCommentary(line, ball) {
+  if (!line || typeof line !== 'string') return false;
+  const clean = line.trim();
+  if (!clean || clean.length > 160 || clean.includes('\n')) return false;
+
+  // Never say "over 0.4" — must say "ball 0.4" or leave it out
+  if (/\bover\s+\d+\.\d+/i.test(clean)) return false;
+
+  // Never invent unrecorded actions or fielder names
+  if (BANNED_ACTION_PATTERN.test(clean)) return false;
+
+  // Check outcome consistency
+  if (!ball.isWicket && /\b(wicket|bowled|lbw)\b/i.test(clean)) return false;
+  if (ball.batterRuns !== 6 && /\bsix\b/i.test(clean)) return false;
+  if (ball.batterRuns !== 4 && /\bfour\b/i.test(clean)) return false;
+  if (ball.extraType !== 'wide' && /\bwide\b/i.test(clean)) return false;
+  if (ball.extraType !== 'noball' && /\bno[\s-]?ball\b/i.test(clean)) return false;
+
+  return true;
+}
+
 export function createCommentaryService({
   store,
   groqApiKey,
@@ -40,7 +66,12 @@ export function createCommentaryService({
     if (!store.getCachedAiCommentary) return 0;
     const saved = await store.getCachedAiCommentary(matchId);
     for (const item of saved) {
-      if (item.eventKey && item.commentary && item.commentary !== buildTemplateCommentary(item)) {
+      if (
+        item.eventKey &&
+        item.commentary &&
+        item.commentary !== buildTemplateCommentary(item) &&
+        validateCommentary(item.commentary, item)
+      ) {
         cache.set(item.eventKey, item.commentary);
       }
     }
@@ -69,25 +100,28 @@ export function createCommentaryService({
             extraType: ball.extraType,
             isWicket: ball.isWicket,
             wicketKind: ball.wicketKind,
-            over: `${ball.over - 1}.${ball.ballInOver}`,
+            ball: `${ball.over - 1}.${ball.ballInOver}`,
           });
 
           const aiLine = await groqFn({
             apiKey: groqApiKey,
             model: groqModel,
             systemPrompt:
-              'You are a lively cricket commentator. Write exactly ONE short line (max 16 words) using ONLY the JSON facts. Never invent fielder names, venues, or extra stats.',
+              'You are a lively cricket commentator. Write exactly ONE short line (max 16 words) using ONLY the JSON facts. Say "ball X.Y" or omit the number — NEVER say "over X.Y". Never invent actions like "misses", "edged", "caught by", or fielder names.',
             userPrompt: `Ball data: ${facts}`,
             maxTokens: 50,
             temperature: 0.4,
             timeoutMs: 4000,
             retries: 0,
           });
-          line = aiLine.replace(/^["']|["']$/g, '').trim();
-          source = 'ai';
-          // Cache ONLY genuine AI commentary forever so templates can upgrade once quota resets
-          if (line) {
+          const candidate = aiLine.replace(/^["']|["']$/g, '').trim();
+          if (validateCommentary(candidate, ball)) {
+            line = candidate;
+            source = 'ai';
             cache.set(ball.eventKey, line);
+          } else {
+            line = buildTemplateCommentary(ball);
+            source = 'template';
           }
         } catch {
           line = buildTemplateCommentary(ball);

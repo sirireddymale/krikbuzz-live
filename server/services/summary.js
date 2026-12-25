@@ -23,6 +23,64 @@ export function buildTemplateSummary(innings, stats) {
   };
 }
 
+// Strict validator: every number written by AI must match a real code-computed stat.
+export function validateSummaryHighlights(lines, innings, stats) {
+  if (!Array.isArray(lines) || lines.length !== 3) return false;
+
+  const allowed = new Set();
+  const addNum = (n) => {
+    if (n === null || n === undefined || !Number.isFinite(Number(n))) return;
+    allowed.add(String(Number(n)));
+    allowed.add(Number(n).toFixed(2));
+    allowed.add(Number(n).toFixed(1));
+  };
+
+  addNum(innings);
+  addNum(stats.runs);
+  addNum(stats.wickets);
+  addNum(stats.runRate);
+  addNum(stats.fours);
+  addNum(stats.sixes);
+  addNum(stats.extras);
+  addNum(stats.wides);
+  addNum(stats.noballs);
+  if (stats.overs) {
+    allowed.add(String(stats.overs));
+    for (const part of String(stats.overs).split('.')) addNum(part);
+  }
+  const topBatter = stats.batters[0];
+  if (topBatter) {
+    addNum(topBatter.runs);
+    addNum(topBatter.balls);
+    addNum(topBatter.fours);
+    addNum(topBatter.sixes);
+    addNum(topBatter.sr);
+  }
+  const topBowler = stats.bowlers[0];
+  if (topBowler) {
+    addNum(topBowler.wickets);
+    addNum(topBowler.runsConceded);
+    addNum(topBowler.econ);
+    if (topBowler.overs) {
+      allowed.add(String(topBowler.overs));
+      for (const part of String(topBowler.overs).split('.')) addNum(part);
+    }
+  }
+
+  for (const line of lines) {
+    if (/\b(caught by|misses|missed|dropped)\b/i.test(line)) return false;
+    const nums = line.match(/\d+(?:\.\d+)?/g) || [];
+    for (const num of nums) {
+      const normalized = String(Number(num));
+      if (!allowed.has(num) && !allowed.has(normalized)) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 export function createSummaryService({
   store,
   groqApiKey,
@@ -60,6 +118,7 @@ export function createSummaryService({
             runRate: stats.runRate,
             fours: stats.fours,
             sixes: stats.sixes,
+            extras: stats.extras,
             topBatter: stats.batters[0] || null,
             topBowler: stats.bowlers[0] || null,
           });
@@ -68,10 +127,10 @@ export function createSummaryService({
             apiKey: groqApiKey,
             model: groqModel,
             systemPrompt:
-              'Summarize this cricket innings using ONLY the numbers provided. Return exactly 3 short bullet highlights starting with "- ". Never invent any stat or fielder name.',
+              'Summarize this cricket innings using ONLY the numbers in the JSON. Return exactly 3 short bullet highlights starting with "- ". Do NOT invent any number, fielder name, or action.',
             userPrompt: `Innings data: ${facts}`,
             maxTokens: 160,
-            temperature: 0.3,
+            temperature: 0.2,
             timeoutMs: 5000,
             retries: 0,
           });
@@ -82,7 +141,7 @@ export function createSummaryService({
             .filter(Boolean)
             .slice(0, 3);
 
-          if (lines.length === 3) {
+          if (validateSummaryHighlights(lines, ball.innings, stats)) {
             result = {
               innings: ball.innings,
               summary: `Innings ${ball.innings}: ${stats.battingTeam} posted ${stats.runs}/${stats.wickets} (${stats.overs} ov).`,

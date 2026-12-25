@@ -102,10 +102,35 @@ function buildInnings(innings, battingCode, bowlingCode, outcomes) {
     const ballInOver = (legalBalls % 6) + 1;
     const bowler = bowling.bowlers[(over - 1) % bowling.bowlers.length];
     const batter = batting.batters[strikerIdx % batting.batters.length];
+    const nonStriker = batting.batters[nonStrikerIdx % batting.batters.length];
 
     if (isLegal) {
       legalBalls += 1;
     }
+
+    // Update striker/non-striker AFTER this delivery (exact cricket strike rotation)
+    let nextStrikerIdx = strikerIdx;
+    let nextNonStrikerIdx = nonStrikerIdx;
+    if (isWicket) {
+      nextStrikerIdx = nextBatterIdx % batting.batters.length;
+      nextBatterIdx += 1;
+    } else if (batterRuns % 2 === 1) {
+      // Odd runs off the bat (including off a no-ball) rotate strike
+      nextStrikerIdx = nonStrikerIdx;
+      nextNonStrikerIdx = strikerIdx;
+    }
+
+    // Rotate strike at end of each completed over (legal balls only)
+    if (isLegal && legalBalls % 6 === 0) {
+      const tmp = nextStrikerIdx;
+      nextStrikerIdx = nextNonStrikerIdx;
+      nextNonStrikerIdx = tmp;
+    }
+
+    const creaseBatters = [
+      batting.batters[nextStrikerIdx % batting.batters.length],
+      batting.batters[nextNonStrikerIdx % batting.batters.length],
+    ];
 
     const inningsEnded = i === outcomes.length - 1;
     const matchEnded = innings === 2 && inningsEnded;
@@ -137,6 +162,8 @@ function buildInnings(innings, battingCode, bowlingCode, outcomes) {
       battingTeam: battingCode,
       bowlingTeam: bowlingCode,
       batter,
+      nonStriker,
+      creaseBatters,
       bowler,
       runs: totalRuns,
       batterRuns,
@@ -150,22 +177,8 @@ function buildInnings(innings, battingCode, bowlingCode, outcomes) {
       description,
     });
 
-    // Update striker after wicket or odd runs
-    if (isWicket) {
-      strikerIdx = nextBatterIdx % batting.batters.length;
-      nextBatterIdx += 1;
-    } else if (batterRuns % 2 === 1) {
-      const tmp = strikerIdx;
-      strikerIdx = nonStrikerIdx;
-      nonStrikerIdx = tmp;
-    }
-
-    // Rotate strike at end of each completed over
-    if (isLegal && legalBalls % 6 === 0) {
-      const tmp = strikerIdx;
-      strikerIdx = nonStrikerIdx;
-      nonStrikerIdx = tmp;
-    }
+    strikerIdx = nextStrikerIdx;
+    nonStrikerIdx = nextNonStrikerIdx;
   }
 
   return balls;

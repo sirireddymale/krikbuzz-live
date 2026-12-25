@@ -1,8 +1,9 @@
 import React from 'react';
 
-// Crisp, lightweight inline SVG comparing cumulative runs ball-by-ball (IND vs AUS).
+// Compact inline SVG comparing cumulative runs ball-by-ball (both innings).
 export default function RunRaceChart({ scorecard }) {
-  const maxBalls = (scorecard.oversPerInnings || 3) * 6;
+  const oversPerInnings = scorecard.oversPerInnings || 3;
+  const maxBalls = oversPerInnings * 6;
   const p1 = scorecard.innings1Summary?.progression || [];
   const p2 = scorecard.innings2Summary?.progression || [];
   const t1 = scorecard.innings1Summary?.battingTeam || 'IND';
@@ -15,13 +16,14 @@ export default function RunRaceChart({ scorecard }) {
     ...p1.map((pt) => pt.runs),
     ...p2.map((pt) => pt.runs)
   );
+  const midRuns = Math.round(maxRuns / 2);
 
   const W = 320;
-  const H = 140;
-  const padL = 28;
-  const padR = 12;
+  const H = 112;
+  const padL = 32;
+  const padR = 34;
   const padT = 12;
-  const padB = 22;
+  const padB = 26;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
@@ -33,36 +35,37 @@ export default function RunRaceChart({ scorecard }) {
       .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${xFor(pt.legalBall).toFixed(1)} ${yFor(pt.runs).toFixed(1)}`)
       .join(' ');
 
-  const midRuns = Math.round(maxRuns / 2);
+  const last1 = p1[p1.length - 1];
+  const last2 = p2[p2.length - 1];
 
   return (
     <section
       aria-label="Run race comparison chart"
-      className="rounded-2xl bg-slate-900 border border-slate-800 p-4"
+      className="rounded-2xl bg-slate-900 border border-slate-800 p-3.5"
     >
-      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+      <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
         <h2 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
           {t1} vs {t2} Run Race
         </h2>
         <div className="flex items-center gap-3 text-[11px] text-slate-400">
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-3 rounded-sm bg-emerald-400 inline-block" />
-            {t1}
+            Inn 1 ({t1})
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-3 rounded-sm bg-sky-400 inline-block" />
-            {t2}
+            Inn 2 ({t2})
           </span>
         </div>
       </div>
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-auto"
+        className="w-full max-h-[160px] h-auto"
         role="img"
-        aria-label={`Cumulative runs comparison between ${t1} and ${t2}`}
+        aria-label={`Cumulative runs comparison between ${t1} and ${t2} across ${oversPerInnings} overs`}
       >
-        {/* Grid lines */}
+        {/* Y-axis runs labels & grid lines */}
         {[0, midRuns, maxRuns].map((val) => (
           <g key={val}>
             <line
@@ -76,7 +79,7 @@ export default function RunRaceChart({ scorecard }) {
             <text
               x={padL - 5}
               y={yFor(val) + 3}
-              fontSize="9"
+              fontSize="8.5"
               textAnchor="end"
               fill="#94a3b8"
             >
@@ -85,42 +88,77 @@ export default function RunRaceChart({ scorecard }) {
           </g>
         ))}
 
+        {/* Axis titles */}
+        <text
+          x={8}
+          y={padT + plotH / 2}
+          fontSize="7.5"
+          fill="#64748b"
+          textAnchor="middle"
+          transform={`rotate(-90 8 ${padT + plotH / 2})`}
+        >
+          Runs
+        </text>
+        <text
+          x={padL + plotW / 2}
+          y={H - 2}
+          fontSize="7.5"
+          fill="#64748b"
+          textAnchor="middle"
+        >
+          Overs
+        </text>
+
         {/* X-axis over markers */}
-        {Array.from({ length: scorecard.oversPerInnings || 3 }, (_, i) => i + 1).map((ov) => (
+        {Array.from({ length: oversPerInnings + 1 }, (_, i) => i).map((ov) => (
           <text
             key={ov}
             x={xFor(ov * 6)}
-            y={H - 5}
-            fontSize="9"
+            y={H - 12}
+            fontSize="8.5"
             textAnchor="middle"
             fill="#94a3b8"
           >
-            Ov {ov}
+            {ov}
           </text>
         ))}
 
+        {/* Both innings lines */}
         {p1.length > 1 && (
-          <path d={toPath(p1)} fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={toPath(p1)} fill="none" stroke="#34d399" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
         )}
         {p2.length > 1 && (
-          <path d={toPath(p2)} fill="none" stroke="#38bdf8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={toPath(p2)} fill="none" stroke="#38bdf8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
         )}
 
-        {p1.length > 0 && (
-          <circle
-            cx={xFor(p1[p1.length - 1].legalBall)}
-            cy={yFor(p1[p1.length - 1].runs)}
-            r="3.5"
-            fill="#34d399"
-          />
+        {/* End dots + score labels */}
+        {last1 && (
+          <g>
+            <circle cx={xFor(last1.legalBall)} cy={yFor(last1.runs)} r="3" fill="#34d399" />
+            <text
+              x={xFor(last1.legalBall) + 4}
+              y={yFor(last1.runs) - 2}
+              fontSize="8"
+              fontWeight="bold"
+              fill="#34d399"
+            >
+              {last1.runs}
+            </text>
+          </g>
         )}
-        {p2.length > 0 && (
-          <circle
-            cx={xFor(p2[p2.length - 1].legalBall)}
-            cy={yFor(p2[p2.length - 1].runs)}
-            r="3.5"
-            fill="#38bdf8"
-          />
+        {last2 && (
+          <g>
+            <circle cx={xFor(last2.legalBall)} cy={yFor(last2.runs)} r="3" fill="#38bdf8" />
+            <text
+              x={xFor(last2.legalBall) + 4}
+              y={yFor(last2.runs) + 8}
+              fontSize="8"
+              fontWeight="bold"
+              fill="#38bdf8"
+            >
+              {last2.runs}
+            </text>
+          </g>
         )}
       </svg>
     </section>

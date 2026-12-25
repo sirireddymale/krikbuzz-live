@@ -46,6 +46,8 @@ function formatBall(doc) {
     battingTeam: doc.battingTeam,
     bowlingTeam: doc.bowlingTeam,
     batter: doc.batter,
+    nonStriker: doc.nonStriker || null,
+    creaseBatters: Array.isArray(doc.creaseBatters) ? doc.creaseBatters : [],
     bowler: doc.bowler,
     runs: doc.runs,
     batterRuns: doc.batterRuns,

@@ -55,7 +55,14 @@ export function computeInningsSummary(inningsBalls) {
     // Partnership tracking
     partnershipRuns += ball.runs;
     if (ball.extraType !== 'wide') partnershipBalls += 1;
-    partnershipBatters.add(ball.batter);
+    if (Array.isArray(ball.creaseBatters) && ball.creaseBatters.length === 2) {
+      partnershipBatters.clear();
+      partnershipBatters.add(ball.creaseBatters[0]);
+      partnershipBatters.add(ball.creaseBatters[1]);
+    } else {
+      if (ball.batter) partnershipBatters.add(ball.batter);
+      if (ball.nonStriker) partnershipBatters.add(ball.nonStriker);
+    }
 
     if (!batters.has(ball.batter)) {
       batters.set(ball.batter, {
@@ -111,10 +118,14 @@ export function computeInningsSummary(inningsBalls) {
         detail: `${ball.bowler} struck (${ball.wicketKind || 'out'}) at ${runs}/${wickets}`,
       });
 
-      // Reset partnership on wicket
+      // Reset partnership on wicket, but keep both new batters at the crease
       partnershipRuns = 0;
       partnershipBalls = 0;
       partnershipBatters.clear();
+      if (Array.isArray(ball.creaseBatters) && ball.creaseBatters.length === 2) {
+        partnershipBatters.add(ball.creaseBatters[0]);
+        partnershipBatters.add(ball.creaseBatters[1]);
+      }
     } else if (ball.batterRuns === 6) {
       keyMoments.push({
         seq: ball.seq,
