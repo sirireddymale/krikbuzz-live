@@ -43,10 +43,15 @@ async function start() {
     groqApiKey: config.groqApiKey,
     groqModel: config.groqModel,
     getWatcherCount: (matchId) => (wsHub ? wsHub.getWatcherCount(matchId) : 0),
-    onCommentary: (matchId, seq, commentary) => {
-      if (wsHub) wsHub.broadcast(matchId, { type: 'commentary', matchId, seq, commentary });
+    onCommentary: (matchId, seq, commentary, source) => {
+      if (wsHub) wsHub.broadcast(matchId, { type: 'commentary', matchId, seq, commentary, source });
     },
   });
+
+  const cachedCount = await commentaryService.warmCacheFromStore('demo');
+  if (cachedCount > 0) {
+    console.log(`Loaded ${cachedCount} cached AI commentary lines from MongoDB`);
+  }
 
   const app = createApp({
     store,

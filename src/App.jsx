@@ -31,6 +31,7 @@ export default function App() {
   const cached = useMemo(() => loadCachedBalls(), []);
   const [balls, setBalls] = useState(cached);
   const [matchTitle, setMatchTitle] = useState('India vs Australia — Live Demo');
+  const [oversPerInnings, setOversPerInnings] = useState(3);
   const [loading, setLoading] = useState(cached.length === 0);
   const [error, setError] = useState('');
   const [connectionStatus, setConnectionStatus] = useState('connecting');
@@ -67,9 +68,13 @@ export default function App() {
     });
   }
 
-  function updateCommentary(seq, commentary) {
+  function updateCommentary(seq, commentary, commentarySource = null) {
     setBalls((prev) =>
-      prev.map((b) => (b.seq === seq ? { ...b, commentary } : b))
+      prev.map((b) =>
+        b.seq === seq
+          ? { ...b, commentary, commentarySource: commentarySource ?? b.commentarySource }
+          : b
+      )
     );
   }
 
@@ -105,7 +110,10 @@ export default function App() {
         ]);
         if (!active) return;
         const demo = matchesData.matches?.find((m) => m.id === MATCH_ID);
-        if (demo) setMatchTitle(demo.title);
+        if (demo) {
+          setMatchTitle(demo.title);
+          if (demo.oversPerInnings) setOversPerInnings(demo.oversPerInnings);
+        }
         setLeaderboard(lbData.leaderboard || []);
         setChatMessages(chatData.messages || []);
         if (summaryData.summary) setInningsSummary(summaryData.summary);
@@ -151,7 +159,7 @@ export default function App() {
           if (msg.type === 'ball') {
             addBall(msg);
           } else if (msg.type === 'commentary') {
-            updateCommentary(msg.seq, msg.commentary);
+            updateCommentary(msg.seq, msg.commentary, msg.source);
           } else if (msg.type === 'leaderboard') {
             setLeaderboard(msg.leaderboard || []);
           } else if (msg.type === 'chat' && msg.message) {
@@ -212,7 +220,10 @@ export default function App() {
     setToken('');
   }
 
-  const scorecard = useMemo(() => computeClientScorecard(balls), [balls]);
+  const scorecard = useMemo(
+    () => computeClientScorecard(balls, oversPerInnings),
+    [balls, oversPerInnings]
+  );
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-8">
@@ -281,20 +292,28 @@ export default function App() {
         )}
 
         {inningsSummary && (
-          <section
-            aria-label="Innings summary"
-            className="rounded-2xl bg-slate-900 border border-amber-500/30 p-4"
-          >
-            <h2 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
-              AI Innings Summary (Innings {inningsSummary.innings})
-            </h2>
-            <p className="text-sm text-white mt-1 font-medium">{inningsSummary.summary}</p>
-            <ul className="mt-2 space-y-1 text-xs text-slate-300 list-disc list-inside">
-              {(inningsSummary.highlights || []).map((h, i) => (
-                <li key={i}>{h}</li>
-              ))}
-            </ul>
-          </section>
+          <details className="rounded-xl bg-slate-900 border border-amber-500/30 group">
+            <summary className="cursor-pointer list-none px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-amber-300 focus:outline-none focus:ring-2 focus:ring-emerald-400 rounded-xl">
+              <span className="truncate">
+                Previous Innings Summary (Innings {inningsSummary.innings}
+                {inningsSummary.battingTeam ? ` · ${inningsSummary.battingTeam}` : ''})
+              </span>
+              <span className="flex items-center gap-2 shrink-0">
+                <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                  {inningsSummary.source === 'ai' ? 'AI' : 'Auto'}
+                </span>
+                <span className="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+              </span>
+            </summary>
+            <div className="px-3.5 pb-3 pt-1 border-t border-slate-800/80">
+              <p className="text-xs text-white font-medium">{inningsSummary.summary}</p>
+              <ul className="mt-1.5 space-y-1 text-xs text-slate-300 list-disc list-inside">
+                {(inningsSummary.highlights || []).map((h, i) => (
+                  <li key={i}>{h}</li>
+                ))}
+              </ul>
+            </div>
+          </details>
         )}
 
         <div

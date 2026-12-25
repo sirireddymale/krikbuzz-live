@@ -69,6 +69,8 @@ export function createMemoryStore() {
           status: matchData.status ?? 'live',
           currentInnings: matchData.currentInnings ?? 1,
         });
+      } else {
+        matches.get(matchData.id).oversPerInnings = matchData.oversPerInnings ?? 3;
       }
       return { ...matches.get(matchData.id) };
     },
@@ -104,12 +106,21 @@ export function createMemoryStore() {
       return list.slice(-limit).map((b) => ({ ...b }));
     },
 
-    async updateBallCommentary(matchId, seq, commentary) {
+    async updateBallCommentary(matchId, seq, commentary, commentarySource = null) {
       const list = getMatchBalls(matchId);
       const ball = list.find((b) => b.seq === seq);
       if (!ball) return null;
       ball.commentary = commentary;
+      if (commentarySource) ball.commentarySource = commentarySource;
       return { ...ball };
+    },
+
+    async getCachedAiCommentary(matchId) {
+      const list = getMatchBalls(matchId);
+      return list
+        .filter((b) => b.commentary && b.commentarySource !== 'template')
+        .slice(-200)
+        .map((b) => ({ ...b }));
     },
 
     async createPrediction(data) {
@@ -170,6 +181,14 @@ export function createMemoryStore() {
             p.loopNumber === loopNumber
         )
         .sort((a, b) => a.innings - b.innings || a.over - b.over)
+        .map((p) => ({ ...p }));
+    },
+
+    async getUserAllPredictions(matchId, userId, limit = 20) {
+      return predictions
+        .filter((p) => p.matchId === matchId && p.userId === userId)
+        .slice(-limit)
+        .reverse()
         .map((p) => ({ ...p }));
     },
 

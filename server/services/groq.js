@@ -5,6 +5,14 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// If Groq reports the daily request quota is exhausted (remaining === 0),
+// skip useless calls until reset time so we stay cleanly inside free limits.
+let dailyQuotaBlockedUntil = 0;
+
+export function isGroqQuotaBlocked() {
+  return Date.now() < dailyQuotaBlockedUntil;
+}
+
 export async function callGroq({
   apiKey,
   model = 'openai/gpt-oss-20b',
@@ -13,10 +21,15 @@ export async function callGroq({
   maxTokens = 120,
   temperature = 0.2,
   timeoutMs = 5000,
-  retries = 2,
+  retries = 1,
 }) {
   if (!apiKey) {
     throw new Error('GROQ_API_KEY not configured');
+  }
+  if (isGroqQuotaBlocked()) {
+    const err = new Error('Groq daily quota exhausted');
+    err.isDailyQuota = true;
+    throw err;
   }
 
   // Reasoning models like openai/gpt-oss-20b spend tokens on internal thinking before
@@ -50,14 +63,30 @@ export async function callGroq({
         signal: controller.signal,
       });
 
-      if (res.status === 429 && attempt < retries) {
+      const remainingReqs = res.headers.get('x-ratelimit-remaining-requests');
+      if (res.status === 429) {
         const retryHeader = Number(res.headers.get('retry-after'));
-        const waitMs = Number.isFinite(retryHeader) && retryHeader > 0
-          ? Math.min(retryHeader * 1000, 3500)
-          : 1200;
-        clearTimeout(timer);
-        await sleep(waitMs);
-        continue;
+        if (remainingReqs === '0' || (Number.isFinite(retryHeader) && retryHeader > 10)) {
+          // Daily/long quota hit — pause calling Groq for 15 minutes (or until reset)
+          const pauseMs =
+            Number.isFinite(retryHeader) && retryHeader > 0
+              ? Math.min(retryHeader * 1000, 15 * 60 * 1000)
+              : 15 * 60 * 1000;
+          dailyQuotaBlockedUntil = Date.now() + pauseMs;
+          const err = new Error('Groq daily quota exhausted (429)');
+          err.isDailyQuota = true;
+          throw err;
+        }
+
+        if (attempt < retries) {
+          const waitMs =
+            Number.isFinite(retryHeader) && retryHeader > 0
+              ? Math.min(retryHeader * 1000, 2000)
+              : 900;
+          clearTimeout(timer);
+          await sleep(waitMs);
+          continue;
+        }
       }
 
       if (!res.ok) {

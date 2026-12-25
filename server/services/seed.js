@@ -1,11 +1,12 @@
 import bcrypt from 'bcryptjs';
+import { OVERS_PER_INNINGS } from '../sim/script.js';
 
 export const DEMO_MATCH = {
   id: 'demo',
   title: 'India vs Australia — Live Demo',
   teamA: 'IND',
   teamB: 'AUS',
-  oversPerInnings: 5,
+  oversPerInnings: OVERS_PER_INNINGS,
   status: 'live',
   currentInnings: 1,
 };

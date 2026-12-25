@@ -24,6 +24,7 @@ const ballSchema = new mongoose.Schema(
     eventKey: { type: String, required: true }, // stable key for caching commentary
     description: { type: String, required: true },
     commentary: { type: String, default: null },
+    commentarySource: { type: String, enum: [null, 'ai', 'cache', 'template'], default: null },
     timestamp: { type: String, required: true },
   },
   { timestamps: false }

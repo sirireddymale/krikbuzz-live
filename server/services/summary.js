@@ -19,6 +19,7 @@ export function buildTemplateSummary(innings, stats) {
     innings,
     summary: `Innings ${innings} complete: ${stats.battingTeam} scored ${stats.runs}/${stats.wickets} with ${stats.fours} four(s) and ${stats.sixes} six(es).`,
     highlights,
+    source: 'template',
   };
 }
 
@@ -30,74 +31,79 @@ export function createSummaryService({
   onSummary = () => {},
 }) {
   const latestByMatch = new Map();
-  const cache = new Map();
+  // Cache real AI summaries by matchId|innings|finalScore so demo loops never re-call Groq
+  const aiCache = new Map();
 
   async function generateForInningsEnd(ball) {
     if (!ball.inningsEnded) return null;
-
-    const cacheKey = `${ball.matchId}|${ball.loopNumber}|${ball.innings}`;
-    if (cache.has(cacheKey)) {
-      return cache.get(cacheKey);
-    }
 
     const recentBalls = await store.getRecentBalls(ball.matchId, 300);
     const inningsBalls = recentBalls.filter(
       (b) => b.loopNumber === ball.loopNumber && b.innings === ball.innings
     );
     const stats = computeInningsSummary(inningsBalls);
-    let result = buildTemplateSummary(ball.innings, stats);
+    const cacheKey = `${ball.matchId}|${ball.innings}|${stats.battingTeam}|${stats.runs}/${stats.wickets}|${stats.overs}`;
 
-    if (groqApiKey) {
-      try {
-        const facts = JSON.stringify({
-          innings: ball.innings,
-          battingTeam: stats.battingTeam,
-          runs: stats.runs,
-          wickets: stats.wickets,
-          overs: stats.overs,
-          runRate: stats.runRate,
-          fours: stats.fours,
-          sixes: stats.sixes,
-          topBatter: stats.batters[0] || null,
-          topBowler: stats.bowlers[0] || null,
-        });
+    let result = aiCache.get(cacheKey);
 
-        const text = await groqFn({
-          apiKey: groqApiKey,
-          model: groqModel,
-          systemPrompt:
-            'Summarize this cricket innings using ONLY the numbers provided. Return exactly 3 short bullet highlights starting with "- ". Never invent any stat.',
-          userPrompt: `Innings data: ${facts}`,
-          maxTokens: 120,
-          temperature: 0.3,
-          timeoutMs: 5000,
-        });
+    if (!result) {
+      result = buildTemplateSummary(ball.innings, stats);
 
-        const lines = text
-          .split('\n')
-          .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
-          .filter(Boolean)
-          .slice(0, 3);
-
-        if (lines.length === 3) {
-          result = {
+      if (groqApiKey) {
+        try {
+          const facts = JSON.stringify({
             innings: ball.innings,
-            summary: `Innings ${ball.innings}: ${stats.battingTeam} posted ${stats.runs}/${stats.wickets} (${stats.overs} ov).`,
-            highlights: lines,
-          };
+            battingTeam: stats.battingTeam,
+            runs: stats.runs,
+            wickets: stats.wickets,
+            overs: stats.overs,
+            runRate: stats.runRate,
+            fours: stats.fours,
+            sixes: stats.sixes,
+            topBatter: stats.batters[0] || null,
+            topBowler: stats.bowlers[0] || null,
+          });
+
+          const text = await groqFn({
+            apiKey: groqApiKey,
+            model: groqModel,
+            systemPrompt:
+              'Summarize this cricket innings using ONLY the numbers provided. Return exactly 3 short bullet highlights starting with "- ". Never invent any stat or fielder name.',
+            userPrompt: `Innings data: ${facts}`,
+            maxTokens: 160,
+            temperature: 0.3,
+            timeoutMs: 5000,
+            retries: 0,
+          });
+
+          const lines = text
+            .split('\n')
+            .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+            .filter(Boolean)
+            .slice(0, 3);
+
+          if (lines.length === 3) {
+            result = {
+              innings: ball.innings,
+              summary: `Innings ${ball.innings}: ${stats.battingTeam} posted ${stats.runs}/${stats.wickets} (${stats.overs} ov).`,
+              highlights: lines,
+              source: 'ai',
+            };
+            aiCache.set(cacheKey, result);
+          }
+        } catch {
+          // Keep template fallback (do NOT cache template permanently)
         }
-      } catch {
-        // Keep template fallback
       }
     }
 
     const payload = {
       matchId: ball.matchId,
       loopNumber: ball.loopNumber,
+      battingTeam: stats.battingTeam,
       ...result,
     };
 
-    cache.set(cacheKey, payload);
     latestByMatch.set(ball.matchId, payload);
     onSummary(ball.matchId, payload);
     return payload;

@@ -32,8 +32,20 @@ export function createCommentaryService({
   getWatcherCount = () => 1,
   onCommentary = () => {},
 }) {
-  // Cache keyed by ball.eventKey so repeated balls in the demo loop reuse commentary
+  // Persistent cache (warmed from MongoDB on startup) keyed by ball.eventKey.
+  // Demo match has 39 unique balls, so once cached, repeated loops use 0 Groq calls.
   const cache = new Map();
+
+  async function warmCacheFromStore(matchId) {
+    if (!store.getCachedAiCommentary) return 0;
+    const saved = await store.getCachedAiCommentary(matchId);
+    for (const item of saved) {
+      if (item.eventKey && item.commentary && item.commentary !== buildTemplateCommentary(item)) {
+        cache.set(item.eventKey, item.commentary);
+      }
+    }
+    return cache.size;
+  }
 
   async function generateForBall(ball) {
     // Only generate commentary when at least one fan is watching
@@ -42,7 +54,8 @@ export function createCommentaryService({
     }
 
     let line = cache.get(ball.eventKey);
-    let fromCache = Boolean(line);
+    let source = line ? 'cache' : null;
+    const fromCache = Boolean(line);
 
     if (!line) {
       if (groqApiKey) {
@@ -63,31 +76,35 @@ export function createCommentaryService({
             apiKey: groqApiKey,
             model: groqModel,
             systemPrompt:
-              'You are a lively cricket commentator. Write exactly ONE short line (max 18 words) using ONLY the facts provided. Never invent players, scores, venues, or extra stats.',
+              'You are a lively cricket commentator. Write exactly ONE short line (max 16 words) using ONLY the JSON facts. Never invent fielder names, venues, or extra stats.',
             userPrompt: `Ball data: ${facts}`,
-            maxTokens: 40,
+            maxTokens: 50,
             temperature: 0.4,
             timeoutMs: 4000,
+            retries: 0,
           });
           line = aiLine.replace(/^["']|["']$/g, '').trim();
+          source = 'ai';
+          // Cache ONLY genuine AI commentary forever so templates can upgrade once quota resets
+          if (line) {
+            cache.set(ball.eventKey, line);
+          }
         } catch {
           line = buildTemplateCommentary(ball);
+          source = 'template';
         }
       } else {
         line = buildTemplateCommentary(ball);
-      }
-
-      if (line) {
-        cache.set(ball.eventKey, line);
+        source = 'template';
       }
     }
 
     if (line) {
-      await store.updateBallCommentary(ball.matchId, ball.seq, line);
-      onCommentary(ball.matchId, ball.seq, line);
+      await store.updateBallCommentary(ball.matchId, ball.seq, line, source);
+      onCommentary(ball.matchId, ball.seq, line, source);
     }
 
-    return { commentary: line, cached: fromCache };
+    return { commentary: line, cached: fromCache, source };
   }
 
   // Fire-and-forget helper so live feed is NEVER blocked waiting for AI
@@ -99,5 +116,5 @@ export function createCommentaryService({
       });
   }
 
-  return { generateForBall, scheduleForBall, cacheSize: () => cache.size };
+  return { warmCacheFromStore, generateForBall, scheduleForBall, cacheSize: () => cache.size };
 }

@@ -56,6 +56,7 @@ function formatBall(doc) {
     eventKey: doc.eventKey,
     description: doc.description,
     commentary: doc.commentary || null,
+    commentarySource: doc.commentarySource || null,
     timestamp: doc.timestamp,
   };
 }
@@ -126,12 +127,14 @@ export function createMongoStore() {
       const doc = await Match.findOneAndUpdate(
         { matchId: matchData.id },
         {
+          $set: {
+            oversPerInnings: matchData.oversPerInnings ?? 3,
+          },
           $setOnInsert: {
             matchId: matchData.id,
             title: matchData.title,
             teamA: matchData.teamA,
             teamB: matchData.teamB,
-            oversPerInnings: matchData.oversPerInnings ?? 3,
             status: matchData.status ?? 'live',
             currentInnings: matchData.currentInnings ?? 1,
           },
@@ -188,13 +191,27 @@ export function createMongoStore() {
       return docs.reverse().map(formatBall);
     },
 
-    async updateBallCommentary(matchId, seq, commentary) {
+    async updateBallCommentary(matchId, seq, commentary, commentarySource = null) {
+      const update = { commentary };
+      if (commentarySource) update.commentarySource = commentarySource;
       const doc = await Ball.findOneAndUpdate(
         { matchId, seq },
-        { $set: { commentary } },
+        { $set: update },
         { new: true }
       ).lean();
       return formatBall(doc);
+    },
+
+    async getCachedAiCommentary(matchId) {
+      const docs = await Ball.find({
+        matchId,
+        commentary: { $ne: null },
+        commentarySource: { $ne: 'template' },
+      })
+        .sort({ seq: -1 })
+        .limit(200)
+        .lean();
+      return docs.map(formatBall);
     },
 
     async createPrediction(data) {
@@ -225,6 +242,14 @@ export function createMongoStore() {
     async getUserPredictions(matchId, userId, loopNumber) {
       const docs = await Prediction.find({ matchId, userId, loopNumber })
         .sort({ innings: 1, over: 1 })
+        .lean();
+      return docs.map(formatPrediction);
+    },
+
+    async getUserAllPredictions(matchId, userId, limit = 20) {
+      const docs = await Prediction.find({ matchId, userId })
+        .sort({ createdAt: -1 })
+        .limit(limit)
         .lean();
       return docs.map(formatPrediction);
     },

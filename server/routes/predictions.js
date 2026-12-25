@@ -23,8 +23,9 @@ export function createPredictionsRouter({ store, requireAuth }) {
       if (innings !== 1 && innings !== 2) {
         return res.status(400).json({ error: 'innings must be 1 or 2' });
       }
-      if (!Number.isInteger(over) || over < 1 || over > 50) {
-        return res.status(400).json({ error: 'over must be a positive whole number' });
+      const maxOvers = match.oversPerInnings || 50;
+      if (!Number.isInteger(over) || over < 1 || over > maxOvers) {
+        return res.status(400).json({ error: `over must be between 1 and ${maxOvers}` });
       }
       if (!isValidBucket(bucket)) {
         return res.status(400).json({ error: 'bucket must be "0-5", "6-10", or "11+"' });
@@ -67,7 +68,12 @@ export function createPredictionsRouter({ store, requireAuth }) {
       const lastBall = await store.getLastBall(matchId);
       const currentLoop = getCurrentLoop(lastBall);
       const predictions = await store.getUserPredictions(matchId, req.user.id, currentLoop);
-      return res.json({ loopNumber: currentLoop, predictions });
+      const pastPredictions = store.getUserAllPredictions
+        ? (await store.getUserAllPredictions(matchId, req.user.id, 20)).filter(
+            (p) => p.loopNumber !== currentLoop
+          )
+        : [];
+      return res.json({ loopNumber: currentLoop, predictions, pastPredictions });
     } catch {
       return res.status(500).json({ error: 'Could not load predictions' });
     }

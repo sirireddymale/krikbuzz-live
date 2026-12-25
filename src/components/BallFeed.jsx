@@ -6,7 +6,7 @@ function badgeFor(ball) {
   if (ball.extraType === 'noball') return { text: 'Nb', cls: 'bg-amber-600 text-white' };
   if (ball.batterRuns === 6) return { text: '6', cls: 'bg-violet-600 text-white' };
   if (ball.batterRuns === 4) return { text: '4', cls: 'bg-emerald-600 text-white' };
-  return { text: String(ball.batterRuns), cls: 'bg-slate-800 text-slate-200' };
+  return { text: String(ball.batterRuns ?? 0), cls: 'bg-slate-800 text-slate-200' };
 }
 
 export default function BallFeed({ balls, loading, error }) {
@@ -43,6 +43,12 @@ export default function BallFeed({ balls, loading, error }) {
     <section aria-label="Ball by ball feed" className="space-y-2.5">
       {latestFirst.map((ball) => {
         const badge = badgeFor(ball);
+        const sourceLabel =
+          ball.commentarySource === 'ai' || ball.commentarySource === 'cache'
+            ? 'AI'
+            : ball.commentarySource === 'template'
+            ? 'Auto'
+            : null;
         return (
           <article
             key={ball.seq}
@@ -50,9 +56,10 @@ export default function BallFeed({ balls, loading, error }) {
           >
             <div className="shrink-0 flex flex-col items-center gap-1">
               <span
+                aria-label={`Ball result ${badge.text}`}
                 className={`h-9 w-9 rounded-full inline-flex items-center justify-center text-sm font-extrabold ${badge.cls}`}
               >
-                {badge.label}
+                {badge.text}
               </span>
               <span className="text-[11px] text-slate-400 tabular-nums">
                 {ball.over - 1}.{ball.ballInOver}
@@ -61,13 +68,20 @@ export default function BallFeed({ balls, loading, error }) {
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
                 <span>
-                  Inn {ball.innings} • Loop #{ball.loopNumber}
+                  Inn {ball.innings} • Over {ball.over}
                 </span>
                 <span className="tabular-nums">#{ball.seq}</span>
               </div>
               <p className="text-sm font-medium text-slate-100 mt-0.5">{ball.description}</p>
               {ball.commentary && (
-                <p className="text-xs text-emerald-300/90 mt-1 italic">{ball.commentary}</p>
+                <p className="text-xs text-emerald-300/90 mt-1 italic">
+                  {sourceLabel && (
+                    <span className="not-italic text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 mr-1.5 rounded bg-slate-800 text-slate-300">
+                      {sourceLabel}
+                    </span>
+                  )}
+                  {ball.commentary}
+                </p>
               )}
             </div>
           </article>

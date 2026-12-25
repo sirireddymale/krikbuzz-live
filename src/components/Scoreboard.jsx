@@ -33,7 +33,7 @@ export default function Scoreboard({ scorecard, matchTitle, connectionStatus, is
             {matchTitle || 'India vs Australia — Live Demo'}
           </p>
           <p className="text-xs text-slate-400 mt-0.5">
-            Innings {scorecard.innings} • Loop #{scorecard.loopNumber}
+            Innings {scorecard.innings} of 2
             {scorecard.target ? ` • Target ${scorecard.target}` : ''}
           </p>
         </div>
@@ -87,23 +87,27 @@ export default function Scoreboard({ scorecard, matchTitle, connectionStatus, is
         </div>
       </div>
 
-      {scorecard.recentBalls.length > 0 && (
-        <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center gap-2 overflow-x-auto">
-          <span className="text-xs text-slate-400 shrink-0 mr-1">Recent:</span>
-          {scorecard.recentBalls.map((ball) => {
+      <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center gap-2 overflow-x-auto">
+        <span className="text-xs text-slate-400 shrink-0 mr-1">
+          Recent (Inn {scorecard.innings}):
+        </span>
+        {scorecard.recentBalls.length === 0 ? (
+          <span className="text-xs text-slate-500">No balls in this innings yet</span>
+        ) : (
+          scorecard.recentBalls.map((ball) => {
             const badge = ballBadge(ball);
             return (
               <span
                 key={ball.seq}
-                title={`Seq #${ball.seq}: ${ball.description}`}
+                title={`Over ${ball.over} (${ball.over - 1}.${ball.ballInOver}): ${ball.description}`}
                 className={`h-7 min-w-7 px-1.5 rounded-full text-xs font-bold inline-flex items-center justify-center shrink-0 ${badge.cls}`}
               >
                 {badge.label}
               </span>
             );
-          })}
-        </div>
-      )}
+          })
+        )}
+      </div>
     </section>
   );
 }
