@@ -58,8 +58,9 @@ export async function moderateMessage(text, { apiKey, model, groqFn = callGroq }
       return { blocked: true, source: 'ai', reason: 'Flagged as abusive by AI moderation' };
     }
     return { blocked: false, source: 'ai', reason: null };
-  } catch {
+  } catch (err) {
     // AI failed -> fall back to word list (already passed)
+    console.warn('Moderation AI fallback:', err.message);
     return { blocked: false, source: 'wordlist-fallback', reason: null };
   }
 }
