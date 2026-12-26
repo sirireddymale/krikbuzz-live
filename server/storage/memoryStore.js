@@ -9,6 +9,7 @@ export function createMemoryStore() {
   const matches = new Map();
   const counters = new Map();
   const ballsByMatch = new Map();
+  const commentaryCache = new Map();
   const predictions = [];
   const predictionKeys = new Set();
   const chatMessages = [];
@@ -142,11 +143,28 @@ export function createMemoryStore() {
     },
 
     async getCachedAiCommentary(matchId) {
+      const byKey = new Map();
       const list = getMatchBalls(matchId);
-      return list
-        .filter((b) => b.commentary && b.commentarySource !== 'template')
-        .slice(-200)
-        .map((b) => ({ ...b }));
+      for (const b of list) {
+        if (b.commentary && b.commentarySource !== 'template') {
+          byKey.set(b.eventKey, { ...b });
+        }
+      }
+      for (const [eventKey, entry] of commentaryCache.entries()) {
+        if (entry.matchId === matchId) {
+          byKey.set(eventKey, { ...entry });
+        }
+      }
+      return Array.from(byKey.values());
+    },
+
+    async saveCommentaryCache({ matchId, eventKey, commentary }) {
+      commentaryCache.set(eventKey, {
+        matchId,
+        eventKey,
+        commentary,
+        commentarySource: 'ai',
+      });
     },
 
     async createPrediction(data) {

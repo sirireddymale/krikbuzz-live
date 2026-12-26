@@ -60,6 +60,7 @@ export async function moderateMessage(text, { apiKey, model, groqFn = callGroq }
       maxTokens: 5,
       temperature: 0,
       timeoutMs: 4000,
+      priority: 'high',
     });
 
     if (reply.toUpperCase().includes('BLOCK')) {

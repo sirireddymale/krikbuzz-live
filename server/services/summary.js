@@ -133,6 +133,7 @@ export function createSummaryService({
             temperature: 0.2,
             timeoutMs: 5000,
             retries: 0,
+            priority: 'low', // Reserve daily quota for Ask & moderation
           });
 
           const lines = text

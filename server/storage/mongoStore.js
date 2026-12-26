@@ -4,6 +4,7 @@ import { Counter } from '../models/Counter.js';
 import { Ball } from '../models/Ball.js';
 import { Prediction } from '../models/Prediction.js';
 import { ChatMessage } from '../models/ChatMessage.js';
+import { CommentaryCache } from '../models/CommentaryCache.js';
 import { computeUserStats } from '../services/stats.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
@@ -235,15 +236,42 @@ export function createMongoStore() {
     },
 
     async getCachedAiCommentary(matchId) {
-      const docs = await Ball.find({
-        matchId,
-        commentary: { $ne: null },
-        commentarySource: { $ne: 'template' },
-      })
-        .sort({ seq: -1 })
-        .limit(200)
-        .lean();
-      return docs.map(formatBall);
+      const [cacheDocs, ballDocs] = await Promise.all([
+        CommentaryCache.find({ matchId }).lean(),
+        Ball.find({
+          matchId,
+          commentary: { $ne: null },
+          commentarySource: { $ne: 'template' },
+        })
+          .sort({ seq: -1 })
+          .limit(200)
+          .lean(),
+      ]);
+
+      // Persistent CommentaryCache entries first, then any older Ball AI lines
+      const byKey = new Map();
+      for (const b of ballDocs) {
+        const formatted = formatBall(b);
+        if (formatted?.eventKey && !byKey.has(formatted.eventKey)) {
+          byKey.set(formatted.eventKey, formatted);
+        }
+      }
+      for (const c of cacheDocs) {
+        byKey.set(c.eventKey, {
+          eventKey: c.eventKey,
+          commentary: c.commentary,
+          commentarySource: 'ai',
+        });
+      }
+      return Array.from(byKey.values());
+    },
+
+    async saveCommentaryCache({ matchId, eventKey, commentary }) {
+      await CommentaryCache.findOneAndUpdate(
+        { eventKey },
+        { $set: { matchId, eventKey, commentary, source: 'ai' } },
+        { upsert: true }
+      );
     },
 
     async createPrediction(data) {

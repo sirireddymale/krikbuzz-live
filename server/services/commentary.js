@@ -66,12 +66,17 @@ export function createCommentaryService({
     if (!store.getCachedAiCommentary) return 0;
     const saved = await store.getCachedAiCommentary(matchId);
     for (const item of saved) {
-      if (
-        item.eventKey &&
-        item.commentary &&
-        item.commentary !== buildTemplateCommentary(item) &&
-        validateCommentary(item.commentary, item)
-      ) {
+      if (!item.eventKey || !item.commentary) continue;
+      // Dedicated CommentaryCache rows may not carry full ball fields; Ball rows are strictly validated
+      const isBallRow = typeof item.batterRuns === 'number';
+      if (isBallRow) {
+        if (
+          item.commentary !== buildTemplateCommentary(item) &&
+          validateCommentary(item.commentary, item)
+        ) {
+          cache.set(item.eventKey, item.commentary);
+        }
+      } else if (!/\bover\s+\d+\.\d+/i.test(item.commentary) && !/\b\d+\.\d+\s+over\b/i.test(item.commentary)) {
         cache.set(item.eventKey, item.commentary);
       }
     }
@@ -113,12 +118,21 @@ export function createCommentaryService({
             temperature: 0.4,
             timeoutMs: 4000,
             retries: 0,
+            priority: 'low', // Reserve daily quota for Ask & moderation
           });
           const candidate = aiLine.replace(/^["']|["']$/g, '').trim();
           if (validateCommentary(candidate, ball)) {
             line = candidate;
             source = 'ai';
             cache.set(ball.eventKey, line);
+            // Persist in dedicated MongoDB CommentaryCache so it survives restarts & ball pruning
+            if (store.saveCommentaryCache) {
+              store.saveCommentaryCache({
+                matchId: ball.matchId,
+                eventKey: ball.eventKey,
+                commentary: line,
+              }).catch(() => {});
+            }
           } else {
             line = buildTemplateCommentary(ball);
             source = 'template';

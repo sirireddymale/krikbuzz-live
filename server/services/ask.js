@@ -203,6 +203,7 @@ export async function answerMatchQuestion({
         maxTokens: 10,
         temperature: 0,
         timeoutMs: 4000,
+        priority: 'high',
       });
       const candidate = raw.trim().toUpperCase().replace(/[^A-Z_]/g, '');
       if (ALLOWED_QUERIES.includes(candidate)) {
