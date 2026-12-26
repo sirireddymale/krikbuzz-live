@@ -20,7 +20,7 @@ Use the demo **fan** account below to test signup-protected features (prediction
 |---|---|---|
 | **M1** Auth & roles (`fan` / `admin`) | **Done** | Signup always assigns `fan`; admin seeded/synced from env; `401`/`403` enforced on server |
 | **M2** Sequenced live feed & scorecard | **Done** | Always-live `demo` match (2.5s loop, 3 overs/innings), legal-only overs & run rate, full batting/bowling/extras/Total/FoW scorecard |
-| **M3** Realtime WS fan-out & replay | **Done** | 50/50 live clients received balls in `249 ms` with `0` duplicates; reconnect `?since=<seq>` replays with zero gaps/duplicates |
+| **M3** Realtime WS fan-out & replay | **Done** | 50/50 live clients received balls in `< 1s` with `0` duplicates; `?since=<seq>` (including `since=0`) streams **every** stored ball via cursor batches with backpressure and zero gaps/duplicates |
 | **M4** Predictions, locking & leaderboard | **Done** | Over locks on start (`409`), unique DB index blocks doubles (`409`), scores `10` / `3` / `0`, loop-safe, next match `Inn 1 Ov 1` stays open in final over, live-synced Profile & Leaderboard with streaks/badges |
 | **M5** Fan chat, rate limit & moderation | **Done** | Realtime broadcast, `5 messages / 10s` (`429`) shared with quick reactions, AI moderation (`422`) with word-list backup |
 | **M6** AI commentary & Ask the match | **Done** | Non-blocking validated commentary (persistent MongoDB `CommentaryCache`, blocks `"over X.Y"`, `"X.Y over"`, invented actions), Ask picks only predefined query labels with server-computed stats & prompt-injection refusal, automatic Groq 3-model fallback (`gpt-oss-20b` → `gpt-oss-120b` → `qwen3.8-27b`) |
@@ -92,7 +92,7 @@ Use the demo **fan** account below to test signup-protected features (prediction
 | POST | `/api/auth/signup` | `{ email, password, name }` → `{ token, user }` (always role `fan`) |
 | POST | `/api/auth/login` | `{ email, password }` → `{ token, user }` |
 | GET | `/api/matches` | List matches (includes `demo`) |
-| GET | `/api/matches/:id/balls?since=<seq>` | `{ balls: [...] }`, every ball after `seq` |
+| GET | `/api/matches/:id/balls?since=<seq>` | `{ balls: [...] }`, streams **every** stored ball after `seq` in ascending order |
 | WS | `/ws?matchId=<id>&since=<seq>` | JSON messages with `"type": "ball"` and increasing integer `"seq"` |
 | POST | `/api/matches/:id/predictions` | `{ innings, over, bucket }` (`0-5`, `6-10`, `11+`), auth required |
 | GET | `/api/matches/:id/leaderboard` | Live leaderboard with streaks, accuracy, and badges |

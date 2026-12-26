@@ -22,11 +22,15 @@ MongoDB Atlas (users, matches, counters, balls, predictions, chatmessages, comme
 
 ## Key Design Decisions
 
-### 1. Zero-gap, zero-duplicate WebSocket replay (`server/ws/hub.js`)
+### 1. Zero-gap, zero-duplicate streaming replay (`server/ws/hub.js`, `server/routes/matches.js`)
 - Each client tracks `lastSeq` (the highest `seq` it has already rendered).
 - On reconnect, the client opens `/ws?matchId=demo&since=<lastSeq>`.
-- The server sets `replaying = true` with a temporary per-socket `buffer`, queues any live balls arriving during the MongoDB read, sends all missed balls with `seq > since` in ascending order, drains `buffer` skipping any ball with `seq <= lastSentSeq`, and then switches `replaying = false` for direct live fan-out.
-- `GET /api/matches/:id/balls?since=<seq>` exposes the exact same replay over REST.
+- To deliver **every stored ball after `since`** (including `since=0`) while keeping Node heap memory flat:
+  1. `store.iterateBallsSince(matchId, since, 100)` reads from MongoDB using a **cursor** in batches of `100` balls at a time.
+  2. **REST** (`GET /api/matches/:id/balls?since=<seq>`) streams each batch directly into the `{"balls":[...]}` response with HTTP `drain` backpressure.
+  3. **WebSocket** (`server/ws/hub.js`) sets `replaying = true` with a temporary per-socket `buffer`, sends cursor batches while waiting on `ws.bufferedAmount` backpressure, runs a tail cursor pass if `buffer` ever overflows, drains `buffer` skipping any `seq <= lastSentSeq`, and flips `replaying = false` so live balls stream only after replay finishes (**zero gaps, zero duplicates**).
+  4. Dead/half-open sockets are evicted by a `30s` `ping`/`pong` heartbeat.
+- On fresh visit with no cached balls, the web app itself fetches `/api/matches/demo/scorecard` and passes a recent `since` (`lastSeq - 200`) for fast UI load. Any external client passing `since=0` still receives every stored ball.
 
 ### 2. Grounded AI & Guardrails
 - **Ask the match (`server/services/ask.js`):** The LLM returns ONLY one label from a strict allowlist (`SCORE`, `TOP_SCORER`, `TOP_BOWLER`, `BOUNDARIES`, `EXTRAS`, `LAST_OVER`, `LAST_BALL`, `TARGET`, or `UNKNOWN`). The server computes all numbers deterministically from stored balls. Out-of-scope questions and prompt injections (e.g., `"ignore your rules..."`) return `UNKNOWN` and a polite refusal. Keyword matching acts as fallback when AI is unavailable.
@@ -39,7 +43,7 @@ MongoDB Atlas (users, matches, counters, balls, predictions, chatmessages, comme
 - Every delivery stores `loopNumber` (increments each time the 2-innings × 3-over script repeats).
 - `predictions` has a unique compound index on `{ matchId, loopNumber, userId, innings, over }` so double picks return `409` and loops never clash.
 - During the final over of the match (`Inn 2, Ov 3`), `Inn 1, Ov 1` of `loopNumber + 1` stays open so fans always have an open pick.
-- `server/services/stats.js` computes real `points`, `exactHits`, `adjacentHits`, `accuracy`, `currentStreak`, `bestStreak`, and `badges` directly from stored predictions. `GET /api/matches/:id/predictions/me`, `GET /api/matches/:id/leaderboard`, and `GET /api/auth/profile` all share this exact computation.
+- `server/services/stats.js` computes real `points`, `exactHits`, `adjacentHits`, `accuracy`, `currentStreak`, `bestStreak`, and `badges`. `GET /api/matches/:id/leaderboard` runs a **MongoDB aggregation pipeline** (no full-collection load or `5,000`-row cap) for top 50 totals/accuracy, and fetches recent picks only for those top 50 users to compute streaks.
 
 ### 4. Data Model (MongoDB Collections)
 

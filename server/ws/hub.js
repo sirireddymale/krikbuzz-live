@@ -1,12 +1,26 @@
 import { WebSocketServer, WebSocket } from 'ws';
 
-const MAX_REPLAY_BALLS = 200;
-const MAX_CLIENT_BUFFER = 200;
+const REPLAY_BATCH_SIZE = 100;
+const MAX_CLIENT_BUFFER = 500;
+const HIGH_WATER_MARK_BYTES = 128 * 1024;
+const LOW_WATER_MARK_BYTES = 32 * 1024;
 const HEARTBEAT_INTERVAL_MS = 30000;
 
+function yieldLoop() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function waitForBackpressure(ws) {
+  while (ws.readyState === WebSocket.OPEN && ws.bufferedAmount > HIGH_WATER_MARK_BYTES) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (ws.bufferedAmount <= LOW_WATER_MARK_BYTES) break;
+  }
+}
+
 // WebSocket hub mounted at /ws?matchId=<id>&since=<seq>
-// Guarantees no gaps and no duplicates during replay by buffering live balls
-// until the missed-balls database read finishes, with bounded memory and heartbeat cleanup.
+// Streams ALL stored balls after `since` in small cursor batches with backpressure,
+// buffers live messages until replay finishes, and skips any seq <= lastSentSeq
+// so memory stays flat with ZERO gaps and ZERO duplicates (even for since=0).
 export function createWsHub({ server, store }) {
   const wss = new WebSocketServer({ server, path: '/ws' });
   const rooms = new Map(); // matchId -> Set<clientState>
@@ -36,6 +50,33 @@ export function createWsHub({ server, store }) {
     if (ballMsg.seq <= client.lastSentSeq) return;
     client.lastSentSeq = ballMsg.seq;
     safeSend(client.ws, ballMsg);
+  }
+
+  async function streamReplayFrom(client, startSince) {
+    const { ws, matchId } = client;
+    if (store.iterateBallsSince) {
+      for await (const batch of store.iterateBallsSince(matchId, startSince, REPLAY_BATCH_SIZE)) {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        for (const ball of batch) {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          sendBallToClient(client, { type: 'ball', ...ball });
+        }
+        if (ws.bufferedAmount > HIGH_WATER_MARK_BYTES) {
+          await waitForBackpressure(ws);
+        } else {
+          await yieldLoop();
+        }
+      }
+    } else {
+      const missedBalls = await store.getBallsSince(matchId, startSince);
+      for (const ball of missedBalls) {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        sendBallToClient(client, { type: 'ball', ...ball });
+        if (ws.bufferedAmount > HIGH_WATER_MARK_BYTES) {
+          await waitForBackpressure(ws);
+        }
+      }
+    }
   }
 
   // Terminate dead/half-open connections so rooms never leak disconnected clients
@@ -73,6 +114,7 @@ export function createWsHub({ server, store }) {
       replaying: true,
       lastSentSeq: since,
       buffer: [],
+      bufferOverflowed: false,
     };
 
     const room = getRoom(matchId);
@@ -81,22 +123,24 @@ export function createWsHub({ server, store }) {
     ws.on('pong', () => {
       client.isAlive = true;
     });
-
     ws.on('close', () => removeClient(client));
     ws.on('error', () => removeClient(client));
 
     try {
-      const missedBalls = await store.getBallsSince(matchId, since, MAX_REPLAY_BALLS);
+      // 1. Stream ALL missed balls (or all stored balls for since=0) in small batches
+      await streamReplayFrom(client, since);
 
-      // 1. Send missed balls (or latest window when since=0) in ascending order
-      for (const ball of missedBalls) {
-        if (ws.readyState !== WebSocket.OPEN) break;
-        sendBallToClient(client, { type: 'ball', ...ball });
+      // 2. If buffer overflowed during a long replay, run a tiny tail pass to ensure ZERO gaps
+      while (client.bufferOverflowed && ws.readyState === WebSocket.OPEN) {
+        client.bufferOverflowed = false;
+        if (Array.isArray(client.buffer)) client.buffer = [];
+        await streamReplayFrom(client, client.lastSentSeq);
       }
 
-      // 2. Drain any live messages that arrived while reading the DB
+      // 3. Drain any live messages that arrived while replaying (skipping duplicates)
       if (Array.isArray(client.buffer) && ws.readyState === WebSocket.OPEN) {
         for (const msg of client.buffer) {
+          if (ws.readyState !== WebSocket.OPEN) break;
           if (msg.type === 'ball') {
             sendBallToClient(client, msg);
           } else {
@@ -123,6 +167,7 @@ export function createWsHub({ server, store }) {
       }
       if (client.replaying && Array.isArray(client.buffer)) {
         if (client.buffer.length >= MAX_CLIENT_BUFFER) {
+          client.bufferOverflowed = true;
           client.buffer.shift();
         }
         client.buffer.push(payload);

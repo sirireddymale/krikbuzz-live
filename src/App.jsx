@@ -47,6 +47,7 @@ export default function App() {
   const [matchTitle, setMatchTitle] = useState('India vs Australia — Live Demo');
   const [oversPerInnings, setOversPerInnings] = useState(3);
   const [loading, setLoading] = useState(cached.length === 0);
+  const [wsReady, setWsReady] = useState(cached.length > 0);
   const [error, setError] = useState('');
   const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
@@ -196,8 +197,9 @@ export default function App() {
     let active = true;
     async function loadInitial() {
       try {
-        const [matchesData, lbData, chatData, summaryData] = await Promise.all([
+        const [matchesData, scData, lbData, chatData, summaryData] = await Promise.all([
           apiRequest('/api/matches'),
+          apiRequest(`/api/matches/${MATCH_ID}/scorecard`),
           apiRequest(`/api/matches/${MATCH_ID}/leaderboard`),
           apiRequest(`/api/matches/${MATCH_ID}/chat`),
           apiRequest(`/api/matches/${MATCH_ID}/summary`),
@@ -208,6 +210,11 @@ export default function App() {
           setMatchTitle(demo.title);
           if (demo.oversPerInnings) setOversPerInnings(demo.oversPerInnings);
         }
+        // Fresh browser visit asks only for the latest ~200 balls;
+        // contract endpoints still stream ALL balls after any given `since`.
+        if (lastSeqRef.current === 0 && scData?.scorecard?.lastSeq > 200) {
+          lastSeqRef.current = scData.scorecard.lastSeq - 200;
+        }
         setLeaderboard(lbData.leaderboard || []);
         setChatMessages(chatData.messages || []);
         if (summaryData.summary) setInningsSummary(summaryData.summary);
@@ -215,7 +222,10 @@ export default function App() {
       } catch (err) {
         if (active && balls.length === 0) setError(err.message);
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+          setWsReady(true);
+        }
       }
 
       // If a saved token exists, verify it is still valid; clear stale sessions cleanly
@@ -244,6 +254,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!wsReady) return undefined;
     let ws = null;
     let reconnectTimer = null;
     let stopped = false;
@@ -309,7 +320,7 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, []);
+  }, [wsReady]);
 
   function handleLogout() {
     clearAuth();

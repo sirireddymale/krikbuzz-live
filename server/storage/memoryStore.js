@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { computeUserStats } from '../services/stats.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
-const MAX_REPLAY_BALLS = 200;
+const REPLAY_BATCH_SIZE = 100;
 const MAX_RECENT_BALLS = 500;
 
 export function createMemoryStore() {
@@ -120,16 +120,27 @@ export function createMemoryStore() {
       return { ...copy };
     },
 
-    async getBallsSince(matchId, since = 0, limit = MAX_REPLAY_BALLS) {
-      const safeLimit = Math.max(1, Math.min(Number(limit) || MAX_REPLAY_BALLS, MAX_REPLAY_BALLS));
+    async *iterateBallsSince(matchId, since = 0, batchSize = REPLAY_BATCH_SIZE) {
+      const safeBatchSize = Math.max(1, Math.min(Number(batchSize) || REPLAY_BATCH_SIZE, 200));
       const list = getMatchBalls(matchId);
-      if (since <= 0) {
-        return list.slice(-safeLimit).map((b) => ({ ...b }));
+      let batch = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const b = list[i];
+        if (b.seq <= since) continue;
+        batch.push({ ...b });
+        if (batch.length >= safeBatchSize) {
+          yield batch;
+          batch = [];
+        }
       }
-      return list
-        .filter((b) => b.seq > since)
-        .slice(0, safeLimit)
-        .map((b) => ({ ...b }));
+      if (batch.length > 0) {
+        yield batch;
+      }
+    },
+
+    async getBallsSince(matchId, since = 0) {
+      const list = getMatchBalls(matchId);
+      return list.filter((b) => b.seq > since).map((b) => ({ ...b }));
     },
 
     async getLastBall(matchId) {

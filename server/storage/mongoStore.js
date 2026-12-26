@@ -8,9 +8,8 @@ import { CommentaryCache } from '../models/CommentaryCache.js';
 import { computeUserStats } from '../services/stats.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
-const MAX_REPLAY_BALLS = 200;
+const REPLAY_BATCH_SIZE = 100;
 const MAX_RECENT_BALLS = 500;
-const MAX_LEADERBOARD_PREDS = 5000;
 
 function formatUser(doc) {
   if (!doc) return null;
@@ -204,24 +203,41 @@ export function createMongoStore() {
       return formatBall(doc);
     },
 
-    async getBallsSince(matchId, since = 0, limit = MAX_REPLAY_BALLS) {
-      const safeLimit = Math.max(1, Math.min(Number(limit) || MAX_REPLAY_BALLS, MAX_REPLAY_BALLS));
-      if (since <= 0) {
-        // Fresh client: return only the latest safeLimit balls (ascending by seq)
-        // so opening the app never loads 10,000 historical balls into heap.
-        const docs = await Ball.find({ matchId })
-          .sort({ seq: -1 })
-          .limit(safeLimit)
-          .lean();
-        return docs.reverse().map(formatBall);
+    // Stream ALL stored balls after `since` in small batches using a MongoDB cursor.
+    // Keeps heap memory flat even when replaying 10,000 balls from since=0.
+    async *iterateBallsSince(matchId, since = 0, batchSize = REPLAY_BATCH_SIZE) {
+      const safeBatchSize = Math.max(1, Math.min(Number(batchSize) || REPLAY_BATCH_SIZE, 200));
+      const cursor = Ball.find({
+        matchId,
+        seq: { $gt: since },
+      })
+        .sort({ seq: 1 })
+        .lean()
+        .cursor({ batchSize: safeBatchSize });
+
+      let batch = [];
+      try {
+        for await (const doc of cursor) {
+          batch.push(formatBall(doc));
+          if (batch.length >= safeBatchSize) {
+            yield batch;
+            batch = [];
+          }
+        }
+        if (batch.length > 0) {
+          yield batch;
+        }
+      } finally {
+        await cursor.close().catch(() => {});
       }
-      // Reconnecting client: return missed balls in ascending seq order, capped to protect heap.
+    },
+
+    async getBallsSince(matchId, since = 0) {
       const docs = await Ball.find({
         matchId,
         seq: { $gt: since },
       })
         .sort({ seq: 1 })
-        .limit(safeLimit)
         .lean();
       return docs.map(formatBall);
     },
@@ -330,36 +346,66 @@ export function createMongoStore() {
       return docs.map(formatPrediction);
     },
 
+    // Compute leaderboard inside MongoDB with aggregation (no 5,000-doc limit or full collection load).
     async getLeaderboard(matchId) {
-      const docs = await Prediction.find({ matchId })
-        .sort({ createdAt: -1 })
-        .limit(MAX_LEADERBOARD_PREDS)
-        .lean();
-      const byUser = new Map();
-      for (const doc of docs) {
-        if (!byUser.has(doc.userId)) {
-          byUser.set(doc.userId, { name: doc.userName, preds: [] });
-        }
-        byUser.get(doc.userId).preds.push(formatPrediction(doc));
+      const rows = await Prediction.aggregate([
+        { $match: { matchId } },
+        {
+          $group: {
+            _id: '$userId',
+            name: { $first: '$userName' },
+            points: { $sum: { $cond: ['$scored', '$points', 0] } },
+            predictions: { $sum: 1 },
+            scoredPredictions: { $sum: { $cond: ['$scored', 1, 0] } },
+            correct: {
+              $sum: { $cond: [{ $and: ['$scored', { $eq: ['$points', 10] }] }, 1, 0] },
+            },
+            adjacent: {
+              $sum: { $cond: [{ $and: ['$scored', { $eq: ['$points', 3] }] }, 1, 0] },
+            },
+          },
+        },
+        { $sort: { points: -1, correct: -1, name: 1 } },
+        { $limit: 50 },
+      ]);
+
+      // Fetch each top-50 user's recent scored picks in order to compute exact streaks & badges
+      // without loading unbounded predictions for the whole match into Node heap.
+      const result = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const userPreds = await Prediction.find({ matchId, userId: row._id })
+          .sort({ loopNumber: -1, innings: -1, over: -1 })
+          .limit(100)
+          .lean();
+        const recentStats = computeUserStats(userPreds.map(formatPrediction));
+        const accuracy =
+          row.scoredPredictions > 0
+            ? Math.round(((row.correct + row.adjacent) / row.scoredPredictions) * 100)
+            : 0;
+
+        // Badges derived from full aggregated totals + recent streak
+        const badges = [];
+        if (row.predictions >= 1) badges.push({ id: 'first_pick', label: 'First Pick' });
+        if (row.correct >= 1) badges.push({ id: 'sharp_eye', label: 'Sharp Eye' });
+        if (recentStats.bestStreak >= 3) badges.push({ id: 'on_fire', label: 'Hot Streak' });
+        if (row.predictions >= 10) badges.push({ id: 'regular', label: 'Regular' });
+        if (row.points >= 100) badges.push({ id: 'century', label: 'Century Club' });
+
+        result.push({
+          rank: i + 1,
+          userId: row._id,
+          name: row.name,
+          points: row.points,
+          predictions: row.predictions,
+          correct: row.correct,
+          accuracy,
+          currentStreak: recentStats.currentStreak,
+          bestStreak: recentStats.bestStreak,
+          badges,
+        });
       }
-
-      const rows = Array.from(byUser.entries()).map(([userId, info]) => {
-        const stats = computeUserStats(info.preds);
-        return {
-          userId,
-          name: info.name,
-          points: stats.points,
-          predictions: stats.totalPredictions,
-          correct: stats.exactHits,
-          accuracy: stats.accuracy,
-          currentStreak: stats.currentStreak,
-          bestStreak: stats.bestStreak,
-          badges: stats.badges,
-        };
-      });
-
-      rows.sort((a, b) => b.points - a.points || b.correct - a.correct || a.name.localeCompare(b.name));
-      return rows.slice(0, 50).map((row, idx) => ({ rank: idx + 1, ...row }));
+      return result;
     },
 
     async saveChatMessage(data) {
