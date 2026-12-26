@@ -26,6 +26,15 @@ export async function seedAdminAndMatches({ store, adminEmail, adminPassword, ad
         role: 'admin',
       });
       console.log(`Seeded admin account: ${cleanEmail}`);
+    } else {
+      const matches = await bcrypt.compare(adminPassword, existing.passwordHash);
+      if (!matches || existing.role !== 'admin') {
+        const passwordHash = await bcrypt.hash(adminPassword, 10);
+        if (store.updateUserPasswordAndRole) {
+          await store.updateUserPasswordAndRole(existing.id, passwordHash, 'admin');
+          console.log(`Updated admin account credentials from env: ${cleanEmail}`);
+        }
+      }
     }
   }
 }

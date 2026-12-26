@@ -126,6 +126,15 @@ export function createMongoStore() {
       return formatUser(doc);
     },
 
+    async updateUserPasswordAndRole(id, passwordHash, role = 'admin') {
+      const doc = await User.findByIdAndUpdate(
+        id,
+        { $set: { passwordHash, role } },
+        { new: true }
+      ).lean();
+      return formatUser(doc);
+    },
+
     async getAdminCounts(matchId) {
       const [users, balls, predictions, chatMessages] = await Promise.all([
         User.countDocuments(),

@@ -71,6 +71,37 @@ describe('Auth, roles, matches, and admin simulate', () => {
     expect(res.body.matches[0].id).toBe('demo');
   });
 
+  it('updates existing admin password when ADMIN_PASSWORD changes in env', async () => {
+    const store = createMemoryStore();
+    await seedAdminAndMatches({
+      store,
+      adminEmail: 'admin@krikbuzz.live',
+      adminPassword: 'old-sample-password',
+      adminName: 'Admin',
+    });
+    // Rotate password via env re-seed
+    await seedAdminAndMatches({
+      store,
+      adminEmail: 'admin@krikbuzz.live',
+      adminPassword: 'new-rotated-password',
+      adminName: 'Admin',
+    });
+    const testApp = createApp({ store, jwtSecret: JWT_SECRET });
+
+    const oldLogin = await request(testApp).post('/api/auth/login').send({
+      email: 'admin@krikbuzz.live',
+      password: 'old-sample-password',
+    });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await request(testApp).post('/api/auth/login').send({
+      email: 'admin@krikbuzz.live',
+      password: 'new-rotated-password',
+    });
+    expect(newLogin.status).toBe(200);
+    expect(newLogin.body.user.role).toBe('admin');
+  });
+
   it('enforces auth and admin role on POST /api/matches/:id/simulate', async () => {
     // No token -> 401
     const unauth = await request(app).post('/api/matches/demo/simulate');

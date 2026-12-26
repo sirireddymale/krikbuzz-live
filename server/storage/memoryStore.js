@@ -58,6 +58,14 @@ export function createMemoryStore() {
       return { ...user };
     },
 
+    async updateUserPasswordAndRole(id, passwordHash, role = 'admin') {
+      const user = usersById.get(String(id));
+      if (!user) return null;
+      user.passwordHash = passwordHash;
+      user.role = role;
+      return { ...user };
+    },
+
     async getAdminCounts(matchId) {
       return {
         users: usersById.size,
