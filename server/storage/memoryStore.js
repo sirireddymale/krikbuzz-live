@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import { computeUserStats } from '../services/stats.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
+const MAX_REPLAY_BALLS = 200;
+const MAX_RECENT_BALLS = 500;
 
 export function createMemoryStore() {
   const usersByEmail = new Map();
@@ -118,9 +120,16 @@ export function createMemoryStore() {
       return { ...copy };
     },
 
-    async getBallsSince(matchId, since = 0) {
+    async getBallsSince(matchId, since = 0, limit = MAX_REPLAY_BALLS) {
+      const safeLimit = Math.max(1, Math.min(Number(limit) || MAX_REPLAY_BALLS, MAX_REPLAY_BALLS));
       const list = getMatchBalls(matchId);
-      return list.filter((b) => b.seq > since).map((b) => ({ ...b }));
+      if (since <= 0) {
+        return list.slice(-safeLimit).map((b) => ({ ...b }));
+      }
+      return list
+        .filter((b) => b.seq > since)
+        .slice(0, safeLimit)
+        .map((b) => ({ ...b }));
     },
 
     async getLastBall(matchId) {
@@ -128,9 +137,10 @@ export function createMemoryStore() {
       return list.length ? { ...list[list.length - 1] } : null;
     },
 
-    async getRecentBalls(matchId, limit = 500) {
+    async getRecentBalls(matchId, limit = 200) {
+      const safeLimit = Math.max(1, Math.min(Number(limit) || 200, MAX_RECENT_BALLS));
       const list = getMatchBalls(matchId);
-      return list.slice(-limit).map((b) => ({ ...b }));
+      return list.slice(-safeLimit).map((b) => ({ ...b }));
     },
 
     async updateBallCommentary(matchId, seq, commentary, commentarySource = null) {

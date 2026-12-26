@@ -1,8 +1,12 @@
 import { WebSocketServer, WebSocket } from 'ws';
 
+const MAX_REPLAY_BALLS = 200;
+const MAX_CLIENT_BUFFER = 200;
+const HEARTBEAT_INTERVAL_MS = 30000;
+
 // WebSocket hub mounted at /ws?matchId=<id>&since=<seq>
 // Guarantees no gaps and no duplicates during replay by buffering live balls
-// until the missed-balls database read finishes.
+// until the missed-balls database read finishes, with bounded memory and heartbeat cleanup.
 export function createWsHub({ server, store }) {
   const wss = new WebSocketServer({ server, path: '/ws' });
   const rooms = new Map(); // matchId -> Set<clientState>
@@ -12,6 +16,14 @@ export function createWsHub({ server, store }) {
       rooms.set(matchId, new Set());
     }
     return rooms.get(matchId);
+  }
+
+  function removeClient(client) {
+    const room = rooms.get(client.matchId);
+    if (!room) return;
+    room.delete(client);
+    if (room.size === 0) rooms.delete(client.matchId);
+    client.buffer = null;
   }
 
   function safeSend(ws, payload) {
@@ -26,6 +38,28 @@ export function createWsHub({ server, store }) {
     safeSend(client.ws, ballMsg);
   }
 
+  // Terminate dead/half-open connections so rooms never leak disconnected clients
+  const heartbeat = setInterval(() => {
+    for (const room of rooms.values()) {
+      for (const client of room) {
+        if (!client.isAlive) {
+          removeClient(client);
+          try {
+            client.ws.terminate();
+          } catch {}
+          continue;
+        }
+        client.isAlive = false;
+        try {
+          client.ws.ping();
+        } catch {
+          removeClient(client);
+        }
+      }
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+  if (heartbeat.unref) heartbeat.unref();
+
   wss.on('connection', async (ws, req) => {
     const url = new URL(req.url || '/ws', 'http://localhost');
     const matchId = url.searchParams.get('matchId') || 'demo';
@@ -35,6 +69,7 @@ export function createWsHub({ server, store }) {
     const client = {
       ws,
       matchId,
+      isAlive: true,
       replaying: true,
       lastSentSeq: since,
       buffer: [],
@@ -43,36 +78,36 @@ export function createWsHub({ server, store }) {
     const room = getRoom(matchId);
     room.add(client);
 
-    ws.on('close', () => {
-      room.delete(client);
-      if (room.size === 0) rooms.delete(matchId);
+    ws.on('pong', () => {
+      client.isAlive = true;
     });
 
-    ws.on('error', () => {
-      room.delete(client);
-      if (room.size === 0) rooms.delete(matchId);
-    });
+    ws.on('close', () => removeClient(client));
+    ws.on('error', () => removeClient(client));
 
     try {
-      const missedBalls = await store.getBallsSince(matchId, since);
+      const missedBalls = await store.getBallsSince(matchId, since, MAX_REPLAY_BALLS);
 
-      // 1. Send all missed balls in order
+      // 1. Send missed balls (or latest window when since=0) in ascending order
       for (const ball of missedBalls) {
+        if (ws.readyState !== WebSocket.OPEN) break;
         sendBallToClient(client, { type: 'ball', ...ball });
       }
 
       // 2. Drain any live messages that arrived while reading the DB
-      for (const msg of client.buffer) {
-        if (msg.type === 'ball') {
-          sendBallToClient(client, msg);
-        } else {
-          safeSend(client.ws, msg);
+      if (Array.isArray(client.buffer) && ws.readyState === WebSocket.OPEN) {
+        for (const msg of client.buffer) {
+          if (msg.type === 'ball') {
+            sendBallToClient(client, msg);
+          } else {
+            safeSend(client.ws, msg);
+          }
         }
       }
-      client.buffer = [];
-      client.replaying = false;
     } catch {
       safeSend(ws, { type: 'error', message: 'Failed to replay missed balls' });
+    } finally {
+      client.buffer = null;
       client.replaying = false;
     }
   });
@@ -82,7 +117,14 @@ export function createWsHub({ server, store }) {
     if (!room) return;
 
     for (const client of room) {
-      if (client.replaying) {
+      if (client.ws.readyState !== WebSocket.OPEN && client.ws.readyState !== WebSocket.CONNECTING) {
+        removeClient(client);
+        continue;
+      }
+      if (client.replaying && Array.isArray(client.buffer)) {
+        if (client.buffer.length >= MAX_CLIENT_BUFFER) {
+          client.buffer.shift();
+        }
         client.buffer.push(payload);
       } else if (payload.type === 'ball') {
         sendBallToClient(client, payload);
@@ -102,6 +144,7 @@ export function createWsHub({ server, store }) {
   }
 
   function close() {
+    clearInterval(heartbeat);
     wss.close();
   }
 

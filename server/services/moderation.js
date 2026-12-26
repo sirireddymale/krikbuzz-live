@@ -75,10 +75,25 @@ export async function moderateMessage(text, { apiKey, model, groqFn = callGroq }
 }
 
 // Sliding-window rate limiter: max 5 messages per 10 seconds per user.
-export function createRateLimiter({ maxRequests = 5, windowMs = 10000 } = {}) {
+export function createRateLimiter({ maxRequests = 5, windowMs = 10000, maxUsers = 1000 } = {}) {
   const hitsByUser = new Map();
 
+  function pruneExpired(now) {
+    for (const [id, timestamps] of hitsByUser.entries()) {
+      const recent = timestamps.filter((t) => now - t < windowMs);
+      if (recent.length === 0) {
+        hitsByUser.delete(id);
+      } else {
+        hitsByUser.set(id, recent);
+      }
+    }
+  }
+
   return function checkLimit(userId, now = Date.now()) {
+    if (hitsByUser.size > maxUsers) {
+      pruneExpired(now);
+    }
+
     const timestamps = hitsByUser.get(userId) || [];
     const recent = timestamps.filter((t) => now - t < windowMs);
 

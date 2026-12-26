@@ -39,7 +39,7 @@ export function createMatchesRouter({ store, requireAuth, requireAdmin, onSimula
         return res.status(404).json({ error: 'Match not found' });
       }
 
-      const recentBalls = await store.getRecentBalls(matchId, 500);
+      const recentBalls = await store.getRecentBalls(matchId, 200);
       const scorecard = computeScorecard(recentBalls);
       return res.json({ match, scorecard });
     } catch {

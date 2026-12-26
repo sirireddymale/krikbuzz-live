@@ -20,7 +20,7 @@ export function createAskRouter({ store, groqApiKey, groqModel, groqFn, summaryS
         return res.status(400).json({ error: 'Question must be 200 characters or less' });
       }
 
-      const balls = await store.getRecentBalls(matchId, 500);
+      const balls = await store.getRecentBalls(matchId, 200);
       const result = await answerMatchQuestion({
         question,
         balls,

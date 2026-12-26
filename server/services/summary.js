@@ -89,7 +89,8 @@ export function createSummaryService({
   onSummary = () => {},
 }) {
   const latestByMatch = new Map();
-  // Cache real AI summaries by matchId|innings|finalScore so demo loops never re-call Groq
+  // Cache real AI summaries by matchId|innings|finalScore, capped for memory safety
+  const MAX_AI_CACHE_SIZE = 50;
   const aiCache = new Map();
 
   async function generateForInningsEnd(ball) {
@@ -149,6 +150,9 @@ export function createSummaryService({
               highlights: lines,
               source: 'ai',
             };
+            if (aiCache.size >= MAX_AI_CACHE_SIZE) {
+              aiCache.delete(aiCache.keys().next().value);
+            }
             aiCache.set(cacheKey, result);
           }
         } catch {

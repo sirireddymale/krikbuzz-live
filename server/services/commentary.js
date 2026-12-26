@@ -58,9 +58,18 @@ export function createCommentaryService({
   getWatcherCount = () => 1,
   onCommentary = () => {},
 }) {
-  // Persistent cache (warmed from MongoDB on startup) keyed by ball.eventKey.
-  // Demo match has 39 unique balls, so once cached, repeated loops use 0 Groq calls.
+  // Persistent cache (warmed from MongoDB on startup) keyed by ball.eventKey, capped for memory safety.
+  const MAX_CACHE_SIZE = 200;
   const cache = new Map();
+
+  function setCache(key, value) {
+    if (cache.has(key)) cache.delete(key);
+    if (cache.size >= MAX_CACHE_SIZE) {
+      const oldestKey = cache.keys().next().value;
+      cache.delete(oldestKey);
+    }
+    cache.set(key, value);
+  }
 
   async function warmCacheFromStore(matchId) {
     if (!store.getCachedAiCommentary) return 0;
@@ -74,10 +83,10 @@ export function createCommentaryService({
           item.commentary !== buildTemplateCommentary(item) &&
           validateCommentary(item.commentary, item)
         ) {
-          cache.set(item.eventKey, item.commentary);
+          setCache(item.eventKey, item.commentary);
         }
       } else if (!/\bover\s+\d+\.\d+/i.test(item.commentary) && !/\b\d+\.\d+\s+over\b/i.test(item.commentary)) {
-        cache.set(item.eventKey, item.commentary);
+        setCache(item.eventKey, item.commentary);
       }
     }
     return cache.size;
@@ -124,7 +133,7 @@ export function createCommentaryService({
           if (validateCommentary(candidate, ball)) {
             line = candidate;
             source = 'ai';
-            cache.set(ball.eventKey, line);
+            setCache(ball.eventKey, line);
             // Persist in dedicated MongoDB CommentaryCache so it survives restarts & ball pruning
             if (store.saveCommentaryCache) {
               store.saveCommentaryCache({

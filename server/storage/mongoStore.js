@@ -8,6 +8,9 @@ import { CommentaryCache } from '../models/CommentaryCache.js';
 import { computeUserStats } from '../services/stats.js';
 
 const MAX_BALLS_PER_MATCH = 10000;
+const MAX_REPLAY_BALLS = 200;
+const MAX_RECENT_BALLS = 500;
+const MAX_LEADERBOARD_PREDS = 5000;
 
 function formatUser(doc) {
   if (!doc) return null;
@@ -201,12 +204,24 @@ export function createMongoStore() {
       return formatBall(doc);
     },
 
-    async getBallsSince(matchId, since = 0) {
+    async getBallsSince(matchId, since = 0, limit = MAX_REPLAY_BALLS) {
+      const safeLimit = Math.max(1, Math.min(Number(limit) || MAX_REPLAY_BALLS, MAX_REPLAY_BALLS));
+      if (since <= 0) {
+        // Fresh client: return only the latest safeLimit balls (ascending by seq)
+        // so opening the app never loads 10,000 historical balls into heap.
+        const docs = await Ball.find({ matchId })
+          .sort({ seq: -1 })
+          .limit(safeLimit)
+          .lean();
+        return docs.reverse().map(formatBall);
+      }
+      // Reconnecting client: return missed balls in ascending seq order, capped to protect heap.
       const docs = await Ball.find({
         matchId,
         seq: { $gt: since },
       })
         .sort({ seq: 1 })
+        .limit(safeLimit)
         .lean();
       return docs.map(formatBall);
     },
@@ -216,10 +231,11 @@ export function createMongoStore() {
       return formatBall(doc);
     },
 
-    async getRecentBalls(matchId, limit = 500) {
+    async getRecentBalls(matchId, limit = 200) {
+      const safeLimit = Math.max(1, Math.min(Number(limit) || 200, MAX_RECENT_BALLS));
       const docs = await Ball.find({ matchId })
         .sort({ seq: -1 })
-        .limit(limit)
+        .limit(safeLimit)
         .lean();
       return docs.reverse().map(formatBall);
     },
@@ -315,7 +331,10 @@ export function createMongoStore() {
     },
 
     async getLeaderboard(matchId) {
-      const docs = await Prediction.find({ matchId }).lean();
+      const docs = await Prediction.find({ matchId })
+        .sort({ createdAt: -1 })
+        .limit(MAX_LEADERBOARD_PREDS)
+        .lean();
       const byUser = new Map();
       for (const doc of docs) {
         if (!byUser.has(doc.userId)) {
