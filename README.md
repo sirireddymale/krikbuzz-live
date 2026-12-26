@@ -38,7 +38,7 @@ Use the demo **fan** account below to test signup-protected features (prediction
 | **Antigravity (with Gemini)** | Wrote and edited the backend, frontend, tests, docs, and verification scripts based on instructions |
 | **Claude** | Helped plan requirements, review issues, and draft prompts |
 | **Groq API** | Powers live app AI features: ball commentary, chat moderation, Ask query routing, and innings summaries (`openai/gpt-oss-20b` → `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` fallback) |
-| **Manual testing by me** | *Pending confirmation — to be updated with the exact checks I ran personally* |
+| **Manual testing by me** | Tested on laptop and phone: live score, login, prediction, chat, scorecard, and Ask the match |
 
 ## Quick Start
 
