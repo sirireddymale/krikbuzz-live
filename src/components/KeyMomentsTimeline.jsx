@@ -15,6 +15,14 @@ const KIND_STYLE = {
   milestone: { badge: '★', cls: 'bg-amber-500 text-slate-950' },
 };
 
+const EMPTY_LABELS = {
+  all: 'key moments',
+  wicket: 'wickets',
+  six: 'sixes',
+  four: 'fours',
+  milestone: 'milestones',
+};
+
 export default function KeyMomentsTimeline({ moments = [] }) {
   const [filter, setFilter] = useState('all');
 
@@ -42,7 +50,7 @@ export default function KeyMomentsTimeline({ moments = [] }) {
 
       {visible.length === 0 ? (
         <div className="rounded-xl bg-slate-900 border border-slate-800 p-6 text-center text-xs text-slate-400">
-          No {filter === 'all' ? 'key moments' : `${filter}s`} yet in this match.
+          No {EMPTY_LABELS[filter] || 'key moments'} yet in this match.
         </div>
       ) : (
         <ol className="space-y-2">

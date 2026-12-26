@@ -1,5 +1,7 @@
 # Krikbuzz Live
 
+**Live link:** https://krikbuzz-live-9tm1.onrender.com
+
 A real-time cricket match centre with live ball-by-ball updates, full scorecard, key moments, charts, predictions with streaks and badges, fan chat with moderation, AI commentary, and grounded Q&A — built with Node.js, Express, `ws`, React (Vite + Tailwind), MongoDB Atlas, and Groq.
 
 ## Features

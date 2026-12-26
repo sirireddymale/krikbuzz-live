@@ -34,8 +34,8 @@ export function validateCommentary(line, ball) {
   const clean = line.trim();
   if (!clean || clean.length > 160 || clean.includes('\n')) return false;
 
-  // Never say "over 0.4" — must say "ball 0.4" or leave it out
-  if (/\bover\s+\d+\.\d+/i.test(clean)) return false;
+  // Never say "over 0.4" or "0.4 over" — must say "ball 0.4" or leave it out
+  if (/\bover\s+\d+\.\d+/i.test(clean) || /\b\d+\.\d+\s+over\b/i.test(clean)) return false;
 
   // Never invent unrecorded actions or fielder names
   if (BANNED_ACTION_PATTERN.test(clean)) return false;
@@ -109,7 +109,7 @@ export function createCommentaryService({
             systemPrompt:
               'You are a lively cricket commentator. Write exactly ONE short line (max 16 words) using ONLY the JSON facts. Say "ball X.Y" or omit the number — NEVER say "over X.Y". Never invent actions like "misses", "edged", "caught by", or fielder names.',
             userPrompt: `Ball data: ${facts}`,
-            maxTokens: 50,
+            maxTokens: 180,
             temperature: 0.4,
             timeoutMs: 4000,
             retries: 0,

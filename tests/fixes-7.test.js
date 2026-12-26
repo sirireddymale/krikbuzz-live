@@ -81,6 +81,7 @@ describe('7 targeted fixes verification', () => {
 
     expect(validateCommentary('M. Starc bowls a dot ball to R. Sharma on ball 0.4.', ball)).toBe(true);
     expect(validateCommentary('M. Starc bowls on over 0.4 for no run.', ball)).toBe(false);
+    expect(validateCommentary('M. Starc bowls in the 0.4 over for no run.', ball)).toBe(false);
     expect(validateCommentary('R. Sharma swings and misses!', ball)).toBe(false);
     expect(validateCommentary('Huge six by R. Sharma!', ball)).toBe(false);
     expect(validateCommentary('Out caught by M. Siraj!', { ...ball, isWicket: true })).toBe(false);
