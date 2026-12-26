@@ -83,10 +83,13 @@ describe('Quota safety & AI-off fallback behavior', () => {
   });
 
   it('reserves the last 30 daily requests for high-priority Ask & moderation', async () => {
-    _setQuotaStateForTest({
-      limitRequests: 100,
-      remainingRequests: RESERVED_FOR_PRIORITY, // right at reserve boundary
-    });
+    for (const m of ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']) {
+      _setQuotaStateForTest({
+        model: m,
+        limitRequests: 100,
+        remainingRequests: RESERVED_FOR_PRIORITY, // right at reserve boundary
+      });
+    }
 
     await expect(
       callGroq({
@@ -96,6 +99,55 @@ describe('Quota safety & AI-off fallback behavior', () => {
         priority: 'low',
       })
     ).rejects.toMatchObject({ isQuotaReserved: true });
+  });
+
+  it('falls back from primary -> openai/gpt-oss-120b -> qwen/qwen3.8-27b on 429', async () => {
+    const calledModels = [];
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn(async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      calledModels.push(body.model);
+      if (body.model !== 'qwen/qwen3.8-27b') {
+        return new Response('rate limited', {
+          status: 429,
+          headers: {
+            'x-ratelimit-limit-requests': '100',
+            'x-ratelimit-remaining-requests': '0',
+            'retry-after': '120',
+          },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'TOP_SCORER' } }],
+        }),
+        {
+          status: 200,
+          headers: {
+            'x-ratelimit-limit-requests': '100',
+            'x-ratelimit-remaining-requests': '99',
+          },
+        }
+      );
+    });
+
+    try {
+      const result = await callGroq({
+        apiKey: 'fake-key',
+        model: 'openai/gpt-oss-20b',
+        systemPrompt: 'test',
+        userPrompt: 'Who is the top scorer?',
+        priority: 'high',
+      });
+      expect(result).toBe('TOP_SCORER');
+      expect(calledModels).toEqual([
+        'openai/gpt-oss-20b',
+        'openai/gpt-oss-120b',
+        'qwen/qwen3.8-27b',
+      ]);
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 
   it('persists validated AI commentary in CommentaryCache across restarts', async () => {
